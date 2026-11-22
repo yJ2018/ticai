@@ -33,6 +33,20 @@
   发布后在 `ticai-service` 设置 `ANALYSIS_API_BASE=https://ticai-analysis.vercel.app`，分析接口才会走 Python；
   未配置时 Node 内联实现照常工作，删掉该变量即可回滚。分析服务测试：`npm run analysis:test`。
 
+## 数据库
+
+- 生产库：**Neon PostgreSQL 18 · `ap-southeast-1`（新加坡）**，应用用**池化**连接串 + `DATABASE_SSL=1`；
+  `ticai-service` 与 `ticai-analysis` 两个 Vercel 项目都配同一条 `DATABASE_URL`，改完**必须重新部署**才生效。
+- 迁移：`npm run db:migrate`（建表 + 种子）、`db:status`、`db:verify`；换库 / 搬家的完整 recipe 在 `db/README.md`
+  （`db:migrate` → `pg_dump --data-only` 跳过 `schema_migration` / `lottery_game` → `psql` → 改 `DATABASE_URL` → 重部署 → 验 `/api/health`）。
+- 迁移器要抓 advisory lock，`db:migrate`、`pg_dump`、`psql` 一律用**直连**主机名（去掉 `-pooler`）。
+- 本地冷备：`scripts/local-db.ps1` 起独立 PostgreSQL 18 实例（`.tmp\pgdata18`、`127.0.0.1:55432`、trust、只监听本机），
+  与系统里的 5432 服务互不影响，整条链路可离线跑；`scripts/crawl-start.ps1` 用 WMI 后台拉起爬虫守护。
+- 2026-11-22 的教训：Prisma Postgres 免费档额度用尽会**直接拦掉读写**（`planLimitReached`），
+  爬虫表面还在跑、实际一条都写不进，线上页面同时也没数据。线上异常先 `npm run db:status` 排库，再怀疑爬虫代码。
+- 本机 Vercel CLI 连不上 `api.vercel.com`（DNS 污染 + CLI 不读系统代理）时，用 REST API 改环境变量 / 重部署：
+  `PATCH /v9/projects/{id}/env/{envId}`、`POST /v13/deployments`（带 `deploymentId` + `forceNew=1`），走 `Invoke-RestMethod -Proxy`。
+
 ## 仓库结构
 
 - `apps/api`：独立服务端（只读库，REST + SSE），部署在 Vercel 项目 `ticai-service`。

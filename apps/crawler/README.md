@@ -240,14 +240,23 @@ Windows 开机自启：
 schtasks /create /tn ticai-crawler /tr "cmd /c cd /d D:\ticai && npm run crawl:supervised" /sc onlogon /rl highest
 ```
 
-不想留着终端窗口时，直接后台起守护（守护会自己看住 daemon）：
+不想留着终端窗口时用仓库里的脚本（推荐，幂等、不弹窗，且不挂在当前终端的进程树上）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\crawl-start.ps1
+Get-Content .tmp\crawler.log -Encoding utf8 -Tail 20   # 日志是 UTF-8，PowerShell 记得带 -Encoding
+```
+
+> 2026-11-14 的教训：`Start-Process` 直接起在**编辑器/终端**的进程树里，关窗口就把爬虫一起带走了，停更 22 小时。
+> `scripts/crawl-start.ps1` 改用 WMI `Win32_Process.Create` 拉起（父进程 `WmiPrvSE.exe`），关窗口、编辑器重启都不受影响。
+
+等价的原始写法：
 
 ```powershell
 Start-Process -FilePath node -ArgumentList "scripts/crawl-supervisor.mjs" `
   -WorkingDirectory D:\ticai -WindowStyle Hidden `
   -RedirectStandardOutput D:\ticai\.tmp\crawler.log `
   -RedirectStandardError  D:\ticai\.tmp\crawler.err.log
-Get-Content D:\ticai\.tmp\crawler.log -Encoding utf8 -Tail 20   # 日志是 UTF-8，PowerShell 记得带 -Encoding
 ```
 
 单机也可以改用 systemd timer：

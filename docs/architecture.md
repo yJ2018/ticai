@@ -95,7 +95,7 @@ npm run web:start           # 本地跑生产产物（:3000）
 | --- | --- | --- |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `3001` | API 监听地址；默认只绑本机 |
 | `DATABASE_URL` | — | PostgreSQL 连接串（API 与爬虫共用） |
-| `DATABASE_SSL` | — | 云端库（Prisma Postgres 等）需设 `1` |
+| `DATABASE_SSL` | — | 云端库（Neon 等）设 `1`；本机实例留空或设 `0` |
 | `DATABASE_POOL_MAX` | `3` | API 连接池上限；serverless 环境别开大 |
 | `CORS_ORIGINS` | 空 | 允许的前端来源，逗号分隔；留空 = 只允许同源 |
 | `NEXT_PUBLIC_API_BASE` | 空（同源） | 构建时写进浏览器 bundle 的 API 地址；留空时走同源 `/api` rewrite |
@@ -1245,7 +1245,7 @@ flowchart LR
 | 代理 | `GET /api/horoscope` `/api/weather` `/api/ip`（Node）、`/api/venue-weather`（Python） | 聚合数据 / DeepSeek + Open-Meteo | 10 min / 10 min / 30 min / 城市 7 天 · 天气 20 min |
 | 运维 | `GET /api/health`、`GET /healthz` | 数据库 / — | 无 |
 
-> `/api/history` 的库在远端 Prisma Postgres。`apps/api` 已把开奖与奖级合并为一次查询、彩种元数据做进程内缓存，连接池空闲保留 30 分钟（`DATABASE_IDLE_TIMEOUT_MS` 可调），本地/VPS 入口启动时预热并每 4 分钟 `select 1` 保活（`DATABASE_KEEPALIVE_MS` 可调，0 = 关闭）。响应头 `Server-Timing` 会给出 `db / resolve / reshape / app` 分段耗时。实测 SQL 执行仅 8–11ms，请求慢主要在跨境建连（5–7s）与每次 DB 往返（0.4–1s）；本地/自建服务可靠连接复用规避，Vercel 冷启动仍建议换池化或就近的数据库入口。
+> `/api/history` 的库在 Neon（新加坡，`ap-southeast-1`）。`apps/api` 已把开奖与奖级合并为一次查询、彩种元数据做进程内缓存，连接池空闲保留 30 分钟（`DATABASE_IDLE_TIMEOUT_MS` 可调），本地/VPS 入口启动时预热并每 4 分钟 `select 1` 保活（`DATABASE_KEEPALIVE_MS` 可调，0 = 关闭）。响应头 `Server-Timing` 会给出 `db / resolve / reshape / app` 分段耗时。实测 SQL 执行 8–11ms，请求慢主要在跨境建连（2–4s）与每次 DB 往返（0.2–0.6s）；Neon 池化端点 + 就近区域比原来的 Prisma Postgres 明显快，Vercel 冷启动仍然建议保留池化入口。
 
 响应形态三类：
 
@@ -1316,6 +1316,14 @@ flowchart LR
 | 可观测 | `crawl_run` | 每条爬虫链路 | 30 天 |
 
 共 28 张表 + 5 个视图（`match_side` / `match_odds_latest` / `lottery_analysis_latest` / `lottery_prediction_track_latest` / `lottery_recommendation_track_latest`）。
+
+生产实例（2026-11-22 起）：**Neon PostgreSQL 18.7，区域 `ap-southeast-1`（新加坡）**，应用统一用池化连接串
+`postgresql://…-pooler.c-2.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` + `DATABASE_SSL=1`。
+迁移执行器（advisory lock）与 `pg_dump` / `psql` 走直连主机名（去掉 `-pooler`），避免事务级池化吃掉会话级锁。
+
+本地开发 / 备份可以用 `scripts/local-db.ps1` 起一个**独立的 PostgreSQL 18 实例**：
+数据目录 `.tmp\pgdata18`，`127.0.0.1:55432`，trust 认证、只监听本机，和系统里 5432 那个服务互不影响；
+换库、搬家（`db:migrate` → `pg_dump --data-only` → `psql` → 改 Vercel 环境变量 → 重新部署）的完整步骤见 [db/README.md](../db/README.md)。
 
 关键设计：
 
@@ -1441,7 +1449,7 @@ flowchart LR
 | # | 问题 | 位置 | 影响 |
 | --- | --- | --- | --- |
 | 1 | 只读接口无鉴权 | `apps/api/src/app.mjs` | 赛事 / 开奖 / 赛果可被任意调用；AI 接口有 IP 限流，其余没有 |
-| 2 | 跨境数据库往返 | `apps/api/src/db.mjs` | 单次写 100–300ms，批量抓取变慢；连接数受 Prisma Postgres 限制（`max_connections=50`） |
+| 2 | 跨境数据库往返 | `apps/api/src/db.mjs` | 单次写 100–300ms，批量抓取变慢（`matches` 一轮 ~14s）；Neon 免费档连接数按池化端点计，别把 `DATABASE_POOL_MAX` 开大 |
 | 3 | 爬虫依赖本机长驻 | `apps/crawler/src/daemon.mjs` | 机器关机/休眠就没有新数据；可用系统计划任务兜底跑 `official` |
 
 ### 中
@@ -1999,4 +2007,46 @@ src/views/ResultsPage   → useInitialResults() 作为 useState 初始值，并�
   页面同时给出主推单注/选十的奖级，避免把复式注数误读成单注。
 - 快乐 8 的 80 列走势在 1200px 以下会明显拥挤，桌面端保留完整矩阵，移动端仍以卡片为主。
 - 快乐8 目前只支持「选十」投注；双色球 / 大乐透支持复式，但单张仍受 1000 注上限约束。
+
+---
+
+## 15. 2026-11-22 迁移：Prisma Postgres → Neon（新加坡）
+
+### 15.1 起因
+
+Prisma Postgres 免费档（2 GB 存储 + 20 万次操作/月，一次查询算一次操作）被「爬虫 + API + 分析服务」打满：
+所有新连接在第一条查询就被拒，报 `Failed to identify your database: Your account has restrictions: planLimitReached`。
+表现是**读写全被拦**——爬虫写不进、线上 API 读不出（页面没有赛程/开奖），但进程、网络、代码都正常。
+这是账号级限制，不是 Prisma 宕机；旧库在受限期间**读不出来，导不出数据**。
+
+### 15.2 新库与数据规模
+
+| 项 | 值 |
+| --- | --- |
+| 引擎 / 区域 | Neon PostgreSQL 18.7 · `ap-southeast-1`（新加坡） |
+| 连接串 | 池化主机名（`…-pooler.c-2.ap-southeast-1.aws.neon.tech`）+ `sslmode=require`，`DATABASE_SSL=1` |
+| 迁移数据 | 开奖 26,163 期（6 彩种 · 大乐透 2951 / 快乐8 2132 / 排列3 7786 / 排列5 7786 / 七星彩 3417 / 双色球 2091）、比赛 24、赔率 33、分析快照 21、逐期参考 197、命中归档 900、伤停·球员 146、`crawl_run` 22 |
+| dump 体积 | 64 MB（`pg_dump --data-only`） |
+| 用户数据 | `app_user` / `bet` 为空：旧库读不出，按约定放弃重建，用户需要重新注册 |
+
+### 15.3 换库步骤（可复用）
+
+1. 新库只跑 `npm run db:migrate`：15 个迁移 + 种子由迁移器建 schema，`schema_migration` 记 checksum；
+2. 老库导出：`pg_dump --data-only --no-owner --no-privileges --exclude-table=schema_migration --exclude-table=lottery_game`
+   （后两张已由迁移/种子写入，重复会撞主键）；
+3. 导入：`psql "$NEW_URL" -v ON_ERROR_STOP=1 -f dump.sql`（同大版本 18 → 18，直接灌）；
+4. 本地验证：`.env` 指向新库 → `npm run db:status` 看行数 → `npm run crawl:history -- --backfill` 补齐开奖历史
+   （本次 26,163 期 / 594 秒）→ `npm run track:backfill` + `npm run track:hits` 重建逐期归档；
+5. 线上：`ticai-service` 与 `ticai-analysis` 两个项目改 `DATABASE_URL` / `DATABASE_SSL=1`，**都重新部署**才生效；
+6. 验收：`/api/health`（`db=up`、数据源新鲜、快照 0 过期）、`/api/matches`（在售 24 场）、`/api/recommendations`（Python 服务连通）。
+
+### 15.4 运维经验
+
+- 本机 Vercel CLI 直连 `api.vercel.com` 会被 DNS 污染（`vercel.com` → 无关 IP）打到超时，而浏览器/系统代理正常；
+  改环境变量与重部署改用 REST API 更稳：`PATCH /v9/projects/{id}/env/{envId}`、`POST /v13/deployments`（带 `deploymentId` + `forceNew=1`）。
+- 迁移执行器和 `pg_dump` 走**直连主机名**（去掉 `-pooler`），避免事务级池化影响 advisory lock。
+- 本机保留了一份独立 PostgreSQL 18 实例当冷备：`scripts/local-db.ps1`（`.tmp\pgdata18`，`127.0.0.1:55432`，trust、只监听本机），
+  与系统里的 5432 服务互不影响，整条链路可以离线跑。
+- 长驻进程（爬虫）用 WMI `Win32_Process.Create` 拉起，父进程是 `WmiPrvSE.exe`：不挂在终端 / 编辑器的进程树上，
+  关窗口、重启 DSH 都不会被带走；`scripts/crawl-start.ps1` 封装了这一步。
 

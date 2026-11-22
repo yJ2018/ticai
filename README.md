@@ -55,7 +55,7 @@
 | 服务端 | Node ≥ 20 原生 ESM，唯一运行时依赖 `pg`；REST + SSE |
 | 分析服务 | Python 3.12 + FastAPI（Vercel Python 运行时），psycopg 连接池；与 Node 版逐字段对拍（概率差 < 5e-3） |
 | 爬虫 | Node 原生 ESM；全部走 `fetch`（体彩官方 JSON + ESPN 公开接口），不再依赖浏览器 |
-| 数据 | PostgreSQL（生产 Prisma Postgres），28 张表 + 5 个视图 |
+| 数据 | PostgreSQL 18（生产 Neon · ap-southeast-1；本机可跑独立实例），28 张表 + 5 个视图 |
 | 统计 | Vercel Web Analytics（`@vercel/analytics` 2.x）：生产构建自动上报 PV / 访客 / 来源 |
 
 ## 快速开始
@@ -82,6 +82,14 @@ npm run crawl:history     # 抓全部彩种（体彩 + 福彩）最新一页
 > 改 `apps/api` 需要重启 `npm run dev`（API 无热重载）；前端改动由 Next 热更新。
 > 用 `127.0.0.1` 打开时如果页面能看但数据不加载，用 `localhost:3000` —— dev 资源默认只认同源。
 
+数据库两种用法：
+
+- **连生产库**（默认）：`.env` 填 Neon 池化连接串 + `DATABASE_SSL=1`，本地就是线上镜像；
+- **完全离线**：`scripts/local-db.ps1` 会在 `.tmp\pgdata18` 起一个本机 PostgreSQL 18 实例（`127.0.0.1:55432`，trust 认证、只监听本机），
+  再把 `.env` 的 `DATABASE_URL` 指过去，`npm run db:migrate` 建表、回灌见 [db/README.md](db/README.md)。
+
+换库 / 从旧库搬家的完整步骤（`db:migrate` → `pg_dump` → `psql` → 改 Vercel 环境变量 → 重新部署）也写在 [db/README.md](db/README.md)。
+
 ## 常用脚本
 
 | 脚本 | 作用 |
@@ -101,6 +109,13 @@ npm run crawl:history     # 抓全部彩种（体彩 + 福彩）最新一页
 
 完整脚本与参数见 `package.json` 与各 `README`。
 
+本地运维脚本（Windows PowerShell，都不弹控制台窗口）：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `scripts/local-db.ps1` | 起本机 PostgreSQL 18 实例（`:55432`，数据在 `.tmp\pgdata18`），已在跑就跳过 |
+| `scripts/crawl-start.ps1` | 用 WMI 后台拉起 `crawl-supervisor`（不挂在当前终端 / 编辑器进程树上），起之前先确认数据库可用 |
+
 ## 部署
 
 三个 Vercel 项目：
@@ -119,6 +134,8 @@ npm run deploy:analysis  # 只发 Python 分析服务（首次需先 link 项目
 ```
 
 - 前端不上传 `.env*`、`apps/`、`db/`、`scripts/`，环境变量由 Vercel 注入；
+- 数据库只有一份：生产 Neon（池化连接串 + `DATABASE_SSL=1`），`ticai-service` 与 `ticai-analysis` **两个项目都要配**；
+  改完环境变量必须重新部署才生效（`POST /v13/deployments` 带 `deploymentId` 可触发重部署，见 [db/README.md](db/README.md)）；
 - 访问统计用 Vercel Web Analytics：在项目 `ticai` 的 Analytics 里 Enable 后才开始计，脚本 `/_vercel/insights/script.js` 由 Vercel 提供，`next dev` 本地不上报；
 - 分析服务需要 `DATABASE_URL` / `DATABASE_SSL` / `DEEPSEEK_API_KEY`，并且**必须关闭 Deployment Protection**；
 - `DEPLOY_DRY_RUN=1` 只自检与暂存、不发布；

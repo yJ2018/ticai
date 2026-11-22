@@ -123,7 +123,7 @@ test/                12 个测试文件、88 个用例（node --test）
 
 ## 远端库延迟
 
-`/api/history` 的 SQL 本身只有 8–11ms，慢主要在远端 Prisma Postgres 的建连与往返：
+`/api/history` 的 SQL 本身只有 8–11ms，慢主要在跨境库的建连与往返（生产库是 Neon · 新加坡，池化连接串 + `DATABASE_SSL=1`）：
 
 - 连接池空闲保留 30 分钟（`DATABASE_IDLE_TIMEOUT_MS` 可调），本地/VPS 入口启动时预热，并每 4 分钟 `select 1` 保活（`DATABASE_KEEPALIVE_MS` 可调，0 = 关闭）；
 - 开奖与奖级合并成一次查询，彩种元数据进程内缓存；超过 300ms 的 miss 会打印 `[history] ... resolve= query= reshape=` 分段时间，并在响应头带 `Server-Timing: db;dur=...`，浏览器 Network → Timing 可直接看到；

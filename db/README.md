@@ -32,6 +32,48 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/maintenance.sql
 
 ---
 
+## 生产库与换库（2026-11-22 起：Neon）
+
+| 项 | 值 |
+| --- | --- |
+| 生产 | **Neon PostgreSQL 18.7 · `ap-southeast-1`（新加坡）**，池化连接串 + `DATABASE_SSL=1` |
+| 旧库 | Prisma Postgres：免费档 `planLimitReached` 后读写全被拦，已弃用；连接串留在本地 `.env` 注释里备查 |
+| 本地实例 | `scripts/local-db.ps1`：独立 PostgreSQL 18，数据在 `.tmp\pgdata18`，`127.0.0.1:55432`，trust 认证、只监听本机 |
+
+换库（或第一次接新库）的完整步骤：
+
+```bash
+# 1) 新库建 schema + 种子（迁移器自己记 schema_migration）
+DATABASE_URL=<新库直连串> DATABASE_SSL=1 npm run db:migrate
+
+# 2) 老库导出（跳过迁移/种子已建的两张表，避免主键冲突）
+pg_dump -h 127.0.0.1 -p 55432 -U postgres -d ticai \
+  --data-only --no-owner --no-privileges \
+  --exclude-table=schema_migration --exclude-table=lottery_game \
+  -f ticai-data.sql
+
+# 3) 灌进新库（同大版本可以直接灌）
+psql "<新库直连串>" -v ON_ERROR_STOP=1 -f ticai-data.sql
+
+# 4) 补齐开奖历史与逐期归档（开奖 6 彩种全量回灌约 10 分钟）
+npm run crawl:history -- --backfill
+npm run track:backfill && npm run track:hits
+
+# 5) Vercel 的 ticai-service / ticai-analysis 改 DATABASE_URL / DATABASE_SSL=1 后重新部署
+#    验收：/api/health 里 db=up，且 dataSources 的 ageSeconds 是新的
+```
+
+约定与坑：
+
+- 迁移执行器全程抓 **advisory lock**，`npm run db:migrate` 要用**直连**主机名（去掉 `-pooler`）；
+- `pg_dump` / `psql` 同样走直连主机名，事务级池化会让会话级 lock / 参数行为不一致；
+- `.env` 与 Vercel 上的 `DATABASE_URL` 必须是同一个库，否则会出现「本地有数据、线上没有」；
+- 免费档按**操作次数**计费（2 GB + 20 万次/月，一次查询算一次），爬虫一小时在 300–600 次量级，月中要盯一眼用量；
+- 大版本必须对齐：18 导出的 dump 灌不进 17；
+- 冷备：`pg_dump -Fc` 存到 `.tmp` 或对象存储，一天一次足够；本机那份独立实例本身就是一份可回滚的快照。
+
+---
+
 ## 目录
 
 | 路径 | 作用 |
