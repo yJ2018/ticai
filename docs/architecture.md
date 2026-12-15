@@ -1828,6 +1828,7 @@ AI 单场与串关（SSE）迁 Python，以及删除前端 TS 分析实现、权
 | 投注页标注 | [apps/api/src/handlers/match-signals.mjs](../apps/api/src/handlers/match-signals.mjs)、[apps/api/src/recommend/signals.mjs](../apps/api/src/recommend/signals.mjs)、[apps/api/src/recommend/engine.mjs](../apps/api/src/recommend/engine.mjs)、[src/features/betting/useMatchSignals.ts](../src/features/betting/useMatchSignals.ts)、[src/features/betting/MatchPoolList.tsx](../src/features/betting/MatchPoolList.tsx) |
 | 逐期归档（服务端） | [apps/api/src/analysis/prediction-track.mjs](../apps/api/src/analysis/prediction-track.mjs)、[apps/api/src/repos/prediction-track.mjs](../apps/api/src/repos/prediction-track.mjs)、[apps/api/src/handlers/prediction-track.mjs](../apps/api/src/handlers/prediction-track.mjs)、[db/migrations/0013_prediction_track.sql](../db/migrations/0013_prediction_track.sql)、[scripts/backfill-prediction-track.mjs](../scripts/backfill-prediction-track.mjs) |
 | 逐期归档（前端） | [src/features/analysis/usePredictionTrack.ts](../src/features/analysis/usePredictionTrack.ts)、[src/api/predictionTrackApi.ts](../src/api/predictionTrackApi.ts)、[src/domain/predictionTrack.ts](../src/domain/predictionTrack.ts)、[src/components/PredictionDeviationPanel.tsx](../src/components/PredictionDeviationPanel.tsx)、[src/views/HistoryPage.tsx](../src/views/HistoryPage.tsx) |
+| 命中率反馈回测 | [scripts/eval-hit-rate-feedback.mjs](../scripts/eval-hit-rate-feedback.mjs)（只读评估，不参与生产预测） |
 | 开发双进程脚本 | [scripts/dev.mjs](../scripts/dev.mjs) |
 | 环境变量样例 | [.env.example](../.env.example) |
 | 构建 / 代理 / 部署 | [next.config.ts](../next.config.ts)、[vercel.json](../vercel.json)、[scripts/deploy-local.mjs](../scripts/deploy-local.mjs) |
@@ -2088,3 +2089,36 @@ Prisma Postgres 免费档（2 GB 存储 + 20 万次操作/月，一次查询算�
 - `prediction-track.test.mjs` 新增用例：100 个期号的 `issues` 串超过 64 字符，传 4096 上限后完整保留。
 - `npm run api:test` 139 个用例通过；`npx tsc --noEmit` 通过。
 - 本地 API 实测 `/api/analysis/lottery/track?game=pl5&issues=<100 期>` 返回 100 条、`missing=0`、`summary.overall.samples=7779`。
+- 提交 `577988d` 已发布前端与 API；生产实测 `/api/analysis/lottery/track` 返回 100 条、`missing=0`，`/api/history?pageSize=100` 返回 `list=100 / pages=79`。
+
+---
+
+## 17. 2026-12-15 评估：命中率反馈算法（未启用）
+
+### 17.1 动机与做法
+
+用户要求推荐选号 / 组合不能只看频次、遗漏和转移，还要参考历史命中率。
+在改动生产算法前，先按 walk-forward 做了对照回测（`npm run eval:hit-rate`）：
+
+- baseline = 现行预测算法；
+- 5 个反馈方案：逐位 Top3 条件命中率反馈（λ=0.25 / 0.50 × 全历史 / 近 300 期）和按近期逐位 Top3 命中率偏移给组合 beam 加权；
+- 每个方案都只用**上一期为止**的参考与命中，不看当期开奖；baseline 与库内 `lottery_prediction_track_stat` 的样本数 / Top1 / Top3 / 组合命中逐项对账一致（排列三、排列五各 7779 期，七星彩 3397 期）。
+- 输出全量 Top1 / Top3 命中率、6 注组合平均命中位数、最佳组合、配对差分的 95% CI；报告写入 `.tmp/eval-hitrate-report.json`，不改库。
+
+### 17.2 结果
+
+| 彩种 | baseline | 反馈方案结果 |
+| --- | --- | --- |
+| 排列五 | Top1 10.06% · Top3 30.22%（7779 期） | 5 个方案的 Top1 / Top3 95% CI 全部跨过 0；没有稳定改善，部分方案在近 1000 期还变差（如 λ=0.50、近 300 期 Top3 −2.06pp） |
+| 排列三 | Top1 10.13% · Top3 29.94%（7779 期） | 仅 λ=0.25、近 300 期全量 Top3 为 +0.85pp（95% CI +0.20..+1.51），但同一方案近 1000 期为 −0.37pp（CI 跨 0），不稳定 |
+| 七星彩 | Top1 9.57% · Top3 29.55%（3397 期） | 部分方案全量 Top1 名义上 +0.43 / +0.59pp，但近 1000 期 CI 均跨 0，Top3 无显著改善 |
+
+评测一共做了 3 彩种 × 5 方案 × 2 个命中率指标（30 组比较），出现 2–3 个名义 p<0.05 的结果属于多重比较下的假阳性量级；没有方案能跨彩种、跨时间窗口稳定优于 baseline。
+排列五本身 Top1/Top3 就贴着随机基线 10%/30%，独立随机开奖下不存在可被历史命中率持续利用的信号。
+
+### 17.3 结论
+
+按约定「效果不占优就保留现算法」：不把命中率反馈接入预测快照和逐期归档，
+当前的 `rankNextDigits` 评分（近 12 / 60 期频次 + 遗漏 + 一阶/二阶转移）保持不变。
+页面展示的 Top1/Top3 命中率与逐期命中位仍然来自全量真实回测，不是手工写死的数值。
+回测脚本保留为 [scripts/eval-hit-rate-feedback.mjs](../scripts/eval-hit-rate-feedback.mjs)，后续换反馈设计可先复跑再决定。
