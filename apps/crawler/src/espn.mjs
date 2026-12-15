@@ -113,10 +113,11 @@ export function toUtcDateKey(value) {
   return `${year}${month}${day}`
 }
 
-async function getJson(url, { fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
+async function getJson(url, { fetchImpl = fetch, timeoutMs = 20_000, signal } = {}) {
+  const timeout = AbortSignal.timeout(timeoutMs)
   const response = await fetchImpl(url, {
     headers: HEADERS,
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (!response.ok) {
     throw new Error(`ESPN ${response.status}：${url}`)

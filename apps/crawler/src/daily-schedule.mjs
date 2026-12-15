@@ -31,3 +31,24 @@ export function msUntilNextDaily(hour, minute = 0, now = new Date()) {
   }
   return delta * 1_000
 }
+
+/**
+ * 把「北京时间 hour:minute 往后推 addMinutes 分钟」归一化成另一个时刻。
+ * 跨日自动回卷（23:50 + 25 → 00:15）。
+ */
+export function shiftClock(hour, minute, addMinutes) {
+  const total = (((hour * 60 + minute + Math.round(addMinutes)) % 1440) + 1440) % 1440
+  return { hour: Math.floor(total / 60), minute: total % 60 }
+}
+
+/**
+ * 每日任务的时刻表：主时刻 + 可选的一次兜底重试时刻。
+ * 开奖任务用它——21:45 抓不到新开奖时，22:10 再试一次，不用人工补。
+ */
+export function dailySlots(hour, minute, retryMinutes = 0) {
+  const slots = [{ hour, minute }]
+  if (retryMinutes > 0) {
+    slots.push(shiftClock(hour, minute, retryMinutes))
+  }
+  return slots
+}

@@ -12,12 +12,13 @@ const MATCH_RESULT_PATH = '/gateway/uniform/football/getUniformMatchResultV1.qry
  * 在售赛程 + 赔率。
  * 不传 poolCode 就是全部玩法（旧 BFF 里 mixed 走的就是这条路），一次拿全。
  */
-export async function fetchMatches(config, { fetchImpl } = {}) {
+export async function fetchMatches(config, { fetchImpl, signal } = {}) {
   const query = new URLSearchParams({ channel: 'c' })
   const json = await fetchJson(`${config.sportteryBase}${MATCH_PATH}?${query.toString()}`, {
     timeoutMs: config.timeoutMs,
     retries: config.retries,
     fetchImpl,
+    signal,
   })
 
   if (!json || typeof json !== 'object') {
@@ -41,7 +42,10 @@ export async function fetchMatches(config, { fetchImpl } = {}) {
  * 必须带日期区间（上游会直接报 20012），一次最多 100 条；
  * 返回里 matchResult 才是比赛列表，leagueList 是筛选器用的字典。
  */
-export async function fetchMatchResults(config, { begin, end, pageNo = 1, pageSize = 100, fetchImpl } = {}) {
+export async function fetchMatchResults(
+  config,
+  { begin, end, pageNo = 1, pageSize = 100, fetchImpl, signal } = {},
+) {
   if (!begin || !end) {
     throw new Error('赛果接口必须指定 begin/end 日期')
   }
@@ -61,6 +65,7 @@ export async function fetchMatchResults(config, { begin, end, pageNo = 1, pageSi
     timeoutMs: config.timeoutMs,
     retries: config.retries,
     fetchImpl,
+    signal,
     headers: { referer: 'https://www.lottery.gov.cn/jc/zqsgkj/' },
   })
 
@@ -86,7 +91,7 @@ export async function fetchMatchResults(config, { begin, end, pageNo = 1, pageSi
 }
 
 /** 开奖分页。gameNo 是彩种编号，pageSize 最大 100。 */
-export async function fetchHistoryPage(config, { gameNo, pageNo, pageSize, fetchImpl } = {}) {
+export async function fetchHistoryPage(config, { gameNo, pageNo, pageSize, fetchImpl, signal } = {}) {
   const query = new URLSearchParams({
     gameNo,
     provinceId: '0',
@@ -100,6 +105,7 @@ export async function fetchHistoryPage(config, { gameNo, pageNo, pageSize, fetch
     timeoutMs: config.timeoutMs,
     retries: config.retries,
     fetchImpl,
+    signal,
   })
 
   if (!json || typeof json !== 'object') {
@@ -138,7 +144,7 @@ export const MATCH_FEEDS = {
   shooter: { path: '/getMatchPlayerV1.qry', label: '射手', extra: '&termLimits=3' },
 }
 
-export async function fetchMatchFeed(config, { sportteryMatchId, feed, fetchImpl } = {}) {
+export async function fetchMatchFeed(config, { sportteryMatchId, feed, fetchImpl, signal } = {}) {
   const meta = MATCH_FEEDS[feed]
   if (!meta) {
     throw new Error(`未知订阅源：${feed}`)
@@ -152,6 +158,7 @@ export async function fetchMatchFeed(config, { sportteryMatchId, feed, fetchImpl
     timeoutMs: config.timeoutMs,
     retries: config.retries,
     fetchImpl,
+    signal,
   })
 
   if (!json || typeof json !== 'object') {

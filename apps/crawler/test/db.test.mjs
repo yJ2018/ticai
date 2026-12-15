@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 
-import { withTransaction } from '../src/db.mjs'
+import { STALE_RUN_AFTER_MINUTES, startRun, withTransaction } from '../src/db.mjs'
 
 /**
  * 借出连接的 error 监听回归测试。
@@ -81,4 +81,36 @@ test('withTransaction: 普通失败回滚后照常归还连接', async () => {
   assert.deepEqual(client.queries, ['begin', 'rollback'])
   assert.equal(client.released, null)
   assert.equal(client.listenerCount('error'), 1, '每个 Client 只挂一次监听')
+})
+
+test('startRun: 开新一轮前先收尾同 source 的过期 running 记录', async () => {
+  const queries = []
+  const pool = {
+    query: async (sql, params) => {
+      queries.push({ sql: String(sql), params })
+      return { rows: [{ id: 7 }], rowCount: 1 }
+    },
+  }
+
+  const id = await startRun(pool, { source: 'sporttery.matches', meta: { a: 1 } })
+
+  assert.equal(id, 7)
+  assert.equal(queries.length, 2)
+  assert.match(queries[0].sql, /update crawl_run/)
+  assert.deepEqual(queries[0].params, ['sporttery.matches', STALE_RUN_AFTER_MINUTES])
+  assert.match(queries[1].sql, /insert into crawl_run/)
+})
+
+test('startRun: 清理过期记录失败不影响开新记录', async () => {
+  const pool = {
+    query: async (sql) => {
+      if (/update crawl_run/.test(String(sql))) {
+        throw new Error('清理超时')
+      }
+      return { rows: [{ id: 9 }], rowCount: 1 }
+    },
+  }
+
+  const id = await silent(async () => startRun(pool, { source: 'sporttery.results' }))
+  assert.equal(id, 9)
 })

@@ -73,8 +73,34 @@ export async function withTransaction(pool, fn) {
   }
 }
 
+/**
+ * 单轮任务的最长运行上限（daemon 里最长的 official 是 40 分钟，见 TASKS 的 timeoutMs）。
+ * 早于这个时间还挂着 running 的记录，只可能是上次进程中断留下的。
+ */
+export const STALE_RUN_AFTER_MINUTES = 50
+
+/** 收尾同 source 早该结束却还挂着 running 的记录。 */
+export async function failStaleRuns(pool, source, olderThanMinutes = STALE_RUN_AFTER_MINUTES) {
+  const { rowCount } = await pool.query(
+    `update crawl_run
+        set status = 'failed',
+            finished_at = now(),
+            error = coalesce(error, '进程中断，未收尾')
+      where source = $1
+        and status = 'running'
+        and started_at < now() - ($2::int * interval '1 minute')`,
+    [source, olderThanMinutes],
+  )
+  return rowCount ?? 0
+}
+
 /** 开一条抓取记录；失败也要落库，否则新鲜度判断会误以为从没跑过。 */
 export async function startRun(pool, { source, meta = {} }) {
+  // 不只是 daemon 启动时清一次：每轮开始前顺手收尾自己这条链路的过期 running，
+  // 否则卡死那轮留下的 running 会一直挂在 /api/health 里，直到下次重启。
+  await failStaleRuns(pool, source).catch((error) => {
+    console.error('[crawler] 清理过期 running 记账失败：', error.message)
+  })
   const { rows } = await pool.query(
     `insert into crawl_run (source, status, meta) values ($1, 'running', $2) returning id`,
     [source, meta],

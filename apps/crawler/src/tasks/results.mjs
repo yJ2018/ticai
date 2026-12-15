@@ -176,6 +176,7 @@ export async function crawlMatchResults({
   end = '',
   pageSize = 100,
   log = console.log,
+  signal,
 }) {
   const from = begin || shanghaiDate(-(Math.max(1, days) - 1))
   const to = end || shanghaiDate(0)
@@ -186,13 +187,21 @@ export async function crawlMatchResults({
 
   try {
     for (const chunk of chunks) {
+      signal?.throwIfAborted?.()
       let pageNo = 1
       let pages = 1
 
       do {
+        signal?.throwIfAborted?.()
         let page
         try {
-          page = await fetchMatchResults(config, { begin: chunk.begin, end: chunk.end, pageNo, pageSize })
+          page = await fetchMatchResults(config, {
+            begin: chunk.begin,
+            end: chunk.end,
+            pageNo,
+            pageSize,
+            signal,
+          })
           summary.requests += 1
         } catch (error) {
           summary.failed += 1
@@ -207,6 +216,7 @@ export async function crawlMatchResults({
         const ids = []
 
         for (const item of page.list) {
+          signal?.throwIfAborted?.()
           let row
           try {
             row = normalizeMatchResult(item)
@@ -258,7 +268,7 @@ export async function crawlMatchResults({
 
         pageNo += 1
         if (pageNo <= pages) {
-          await sleep(config.delayMs)
+          await sleep(config.delayMs, signal)
         }
       } while (pageNo <= pages)
     }

@@ -1,0 +1,25 @@
+name: crawl-watch
+
+# 爬虫外部看门狗：每 30 分钟查一次线上 /api/health，数据陈旧时这一步失败。
+# 放在 GitHub 上跑，笔记本合盖 / 断网 / 进程被杀时仍然能发出告警（失败通知会发给工作流修改者）。
+# 不需要任何 secrets——只读公开的健康检查接口 https://yujun426.online/api/health。
+on:
+  schedule:
+    # 每 30 分钟一次，错开整点（UTC，与北京时间差 8 小时）
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 检查爬虫数据新鲜度
+        run: node scripts/crawl-watch.mjs --url=https://yujun426.online/api/health

@@ -146,7 +146,15 @@ export async function applyInjuries(pool, { teams, entries }, log = console.log)
   return saved
 }
 
-export async function crawlDetails({ pool, config, limit = 10, full = false, matchIds = [], log = console.log }) {
+export async function crawlDetails({
+  pool,
+  config,
+  limit = 10,
+  full = false,
+  matchIds = [],
+  log = console.log,
+  signal,
+}) {
   const feeds = full ? Object.keys(MATCH_FEEDS) : ['injury']
   const runId = await startRun(pool, { source: 'sporttery.match_detail', meta: { limit, full, feeds, matchIds } })
   const summary = { matches: 0, requests: 0, results: 0, injuries: 0, failed: 0 }
@@ -176,13 +184,16 @@ export async function crawlDetails({ pool, config, limit = 10, full = false, mat
     }
 
     for (const match of matches) {
+      signal?.throwIfAborted?.()
       summary.matches += 1
 
       for (const feed of feeds) {
+        signal?.throwIfAborted?.()
         try {
           const value = await fetchMatchFeed(config, {
             sportteryMatchId: match.sporttery_match_id,
             feed,
+            signal,
           })
           await storeFeed(pool, match.sporttery_match_id, feed, value)
           summary.requests += 1
@@ -213,7 +224,7 @@ export async function crawlDetails({ pool, config, limit = 10, full = false, mat
           )
         }
 
-        await sleep(config.delayMs)
+        await sleep(config.delayMs, signal)
       }
     }
 

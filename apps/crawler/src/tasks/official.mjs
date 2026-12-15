@@ -18,16 +18,21 @@ import { crawlMatchResults } from './results.mjs'
  *
  * 这个组合会在 09:00（开盘前两小时）跑一轮，所以**不受销售时段闸门限制**。
  */
-export async function crawlOfficialData({ pool, config }) {
+export async function crawlOfficialData({ pool, config, signal }) {
   const expire = await expireStartedMatches({ pool })
-  const matches = await crawlMatches({ pool, config })
-  const results = await crawlMatchResults({ pool, config, days: 3 })
-  const history = await crawlHistory({ pool, config })
+  signal?.throwIfAborted?.()
+  const matches = await crawlMatches({ pool, config, signal })
+  signal?.throwIfAborted?.()
+  const results = await crawlMatchResults({ pool, config, days: 3, signal })
+  signal?.throwIfAborted?.()
+  const history = await crawlHistory({ pool, config, signal })
+  signal?.throwIfAborted?.()
   const details = await crawlDetails({
     pool,
     config,
     limit: config.detailsLimit,
     full: config.detailsFull,
+    signal,
   })
 
   return { expire, matches, results, history, details }

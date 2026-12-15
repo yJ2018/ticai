@@ -223,6 +223,7 @@ export async function crawlHistory({
   jitterMs,
   gameKeys,
   log = console.log,
+  signal,
 }) {
   const allGames = await loadGames(pool, config.gameNos)
   if (allGames.length === 0) {
@@ -244,6 +245,7 @@ export async function crawlHistory({
   const summary = []
 
   for (const game of games) {
+    signal?.throwIfAborted?.()
     // 体彩与福彩是两套官方接口：game.source 决定用哪一条链路
     const welfare = game.source === 'cwl'
     const runId = await startRun(pool, {
@@ -258,17 +260,20 @@ export async function crawlHistory({
 
     try {
       do {
+        signal?.throwIfAborted?.()
         const result = welfare
           ? await fetchWelfareHistoryPage(config, {
               // 福彩接口的彩种参数就是 game_no（ssq / kl8）
               name: game.gameNo,
               pageNo: page,
               pageSize: config.historyPageSize,
+              signal,
             })
           : await fetchHistoryPage(config, {
               gameNo: game.gameNo,
               pageNo: page,
               pageSize: config.historyPageSize,
+              signal,
             })
 
         pages = Math.max(1, Math.min(result.pages, pageLimit))
@@ -290,7 +295,7 @@ export async function crawlHistory({
 
         page += 1
         if (page <= pages) {
-          await sleep(pageDelay + Math.floor(Math.random() * pageJitter))
+          await sleep(pageDelay + Math.floor(Math.random() * pageJitter), signal)
         }
       } while (page <= pages)
 
@@ -301,6 +306,7 @@ export async function crawlHistory({
       })
 
       // 开奖入完库再算分析：没有新一期时 refreshSnapshots 只查一行、不重算
+      signal?.throwIfAborted?.()
       const analysis = await refreshAnalysis({ pool, game, saved, runId, log })
 
       summary.push({
@@ -317,7 +323,7 @@ export async function crawlHistory({
     }
 
     if (games.indexOf(game) < games.length - 1) {
-      await sleep(pageDelay)
+      await sleep(pageDelay, signal)
     }
   }
 

@@ -28,22 +28,46 @@ export class UpstreamError extends Error {
   }
 }
 
-export function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+export function sleep(ms, signal) {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+  if (signal.aborted) {
+    return Promise.reject(new Error('任务已中止'))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('任务已中止'))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
-async function once(url, { timeoutMs, headers, fetchImpl }) {
+/** 单次请求的超时信号 + 任务级取消信号（daemon 的每任务超时会 abort 它）。 */
+function requestSignal({ timeoutMs, signal }) {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+async function once(url, { timeoutMs, headers, fetchImpl, signal }) {
   let response
   try {
     response = await fetchImpl(url, {
       headers: { ...DEFAULT_HEADERS, ...headers },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal({ timeoutMs, signal }),
       redirect: 'follow',
     })
   } catch (error) {
-    throw new UpstreamError(`请求失败：${error instanceof Error ? error.message : String(error)}`, {
-      retryable: true,
-    })
+    const aborted = Boolean(signal?.aborted)
+    throw new UpstreamError(
+      aborted ? '请求已取消' : `请求失败：${error instanceof Error ? error.message : String(error)}`,
+      { retryable: !aborted },
+    )
   }
 
   const text = await response.text()
@@ -74,18 +98,30 @@ async function once(url, { timeoutMs, headers, fetchImpl }) {
   }
 }
 
-/** 带重试与退避的 GET JSON。567 不重试——重试只会让封禁更久。 */
-export async function fetchJson(url, { timeoutMs = 15_000, retries = 2, headers = {}, fetchImpl = fetch } = {}) {
+/**
+ * 带重试与退避的 GET JSON。567 不重试——重试只会让封禁更久。
+ * 传了 signal 时，任务被取消（超时）后不再重试、也不再退避等待。
+ */
+export async function fetchJson(
+  url,
+  { timeoutMs = 15_000, retries = 2, headers = {}, fetchImpl = fetch, signal } = {},
+) {
   let lastError
   for (let attempt = 0; attempt <= retries; attempt += 1) {
+    if (signal?.aborted) {
+      throw new UpstreamError('请求已取消', { retryable: false })
+    }
     try {
-      return await once(url, { timeoutMs, headers, fetchImpl })
+      return await once(url, { timeoutMs, headers, fetchImpl, signal })
     } catch (error) {
       lastError = error
+      if (signal?.aborted) {
+        throw new UpstreamError('请求已取消', { retryable: false })
+      }
       if (!(error instanceof UpstreamError) || !error.retryable || attempt === retries) {
         throw error
       }
-      await sleep(800 * (attempt + 1))
+      await sleep(800 * (attempt + 1), signal)
     }
   }
   throw lastError

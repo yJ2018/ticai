@@ -42,6 +42,12 @@
 - 迁移器要抓 advisory lock，`db:migrate`、`pg_dump`、`psql` 一律用**直连**主机名（去掉 `-pooler`）。
 - 本地冷备：`scripts/local-db.ps1` 起独立 PostgreSQL 18 实例（`.tmp\pgdata18`、`127.0.0.1:55432`、trust、只监听本机），
   与系统里的 5432 服务互不影响，整条链路可离线跑；`scripts/crawl-start.ps1` 用 WMI 后台拉起爬虫守护。
+- 爬虫运行保障（2026-12-14 加）：宿主机是 Modern Standby 笔记本，插电空闲 60 分钟会睡 → 用
+  `scripts/crawl-host-awake.ps1` 设成插电不睡眠；本机看门狗 `scripts/crawl-watchdog.ps1`（计划任务
+  `ticai-crawl-watchdog`，每 10 分钟）负责拉起消失的 supervisor 并用 `npm run crawl:watch` 查数据新鲜度
+  （判定在 `apps/crawler/src/health-rules.mjs`，异常写 `.tmp\crawl-watchdog.log` + 弹窗）；外部巡检是
+  `.github/workflows/crawl-watch.yml`（每 30 分钟查线上 `/api/health`，需推送到 GitHub 后生效）。
+  daemon 任务分 high / low 双车道、每任务有超时（见 `apps/crawler/src/daemon.mjs` 的 `TASKS`）。
 - 2026-11-22 的教训：Prisma Postgres 免费档额度用尽会**直接拦掉读写**（`planLimitReached`），
   爬虫表面还在跑、实际一条都写不进，线上页面同时也没数据。线上异常先 `npm run db:status` 排库，再怀疑爬虫代码。
 - 本机 Vercel CLI 连不上 `api.vercel.com`（DNS 污染 + CLI 不读系统代理）时，用 REST API 改环境变量 / 重部署：

@@ -62,7 +62,9 @@ export async function crawlLineupsEspn({
   dryRun = false,
   fetchOptions,
   log = console.log,
+  signal,
 } = {}) {
+  const requestOptions = signal ? { ...fetchOptions, signal } : fetchOptions
   const { rows: matches } = await pool.query(SELECT_MATCHES, [String(windowHours), limit])
 
   if (matches.length === 0) {
@@ -77,7 +79,7 @@ export async function crawlLineupsEspn({
   const loadEvents = async (slug, dateKey) => {
     const key = `${slug}|${dateKey}`
     if (!scoreboards.has(key)) {
-      scoreboards.set(key, await fetchScoreboard(slug, dateKey, fetchOptions))
+      scoreboards.set(key, await fetchScoreboard(slug, dateKey, requestOptions))
     }
     return scoreboards.get(key)
   }
@@ -87,6 +89,7 @@ export async function crawlLineupsEspn({
   let players = 0
 
   for (const match of matches) {
+    signal?.throwIfAborted?.()
     const label = `${match.home_name} vs ${match.away_name}`
     const slug = espnLeagueSlug(match.league_name)
     if (!slug) {
@@ -120,8 +123,8 @@ export async function crawlLineupsEspn({
 
     let summary = null
     try {
-      await sleep(delayMs)
-      summary = await fetchSummary(slug, event.id, fetchOptions)
+      await sleep(delayMs, signal)
+      summary = await fetchSummary(slug, event.id, requestOptions)
     } catch (error) {
       skipped += 1
       log(`  ! ${label}：ESPN 详情请求失败（${error.message}）`)

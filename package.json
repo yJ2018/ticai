@@ -34,6 +34,7 @@
     "crawl:details": "node apps/crawler/src/index.mjs details",
     "crawl:daemon": "node apps/crawler/src/daemon.mjs",
     "crawl:supervised": "node scripts/crawl-supervisor.mjs",
+    "crawl:watch": "node scripts/crawl-watch.mjs --db",
     "crawl:lineups": "node apps/crawler/src/index.mjs lineups-espn",
     "crawl:test": "node --test apps/crawler/test",
     "hooks:install": "node scripts/install-git-hooks.mjs",

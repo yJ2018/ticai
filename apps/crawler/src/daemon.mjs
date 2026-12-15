@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { formatClock, isBettingOpen, msUntilWindowOpen } from './bet-window.mjs'
 import { createConfig, loadEnv } from './config.mjs'
 import { createPool, failOrphanRuns } from './db.mjs'
-import { msUntilNextDaily } from './daily-schedule.mjs'
+import { dailySlots, msUntilNextDaily } from './daily-schedule.mjs'
 import { crawlDetails } from './tasks/details.mjs'
 import { expireStartedMatches } from './tasks/expire.mjs'
 import { crawlHistory } from './tasks/history.mjs'
@@ -25,6 +25,8 @@ import { crawlMatchResults, hasPendingResults } from './tasks/results.mjs'
  *   expire   30 分钟  —— 纯本地停售收敛
  *
  * 每条链路独立 setInterval + 运行锁：上一轮没跑完就跳过，不会堆积。
+ * 队列分 high / low 两条车道，互不阻塞；每个任务带超时（见 TASKS 的 timeoutMs），
+ * 超时会 abort 在途请求并释放车道，避免一个卡死的 details 冻住整条管线。
  */
 
 const repoRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
@@ -61,14 +63,25 @@ const MATCHES_MS = config.matchesMinutes * 60_000
 /** 阵容赛前才公布，单独周期，默认 60 分钟。 */
 const LINEUPS_MS = config.lineupsMinutes * 60_000
 
-/** 串行队列：跨境写库延迟高，并发只会互相抢连接，排队反而更快。 */
-let queue = Promise.resolve()
+/**
+ * 两条车道：
+ *   high —— expire / matches / results / lineups / draws：时间敏感、单轮短
+ *   low  —— history / details / official：重、慢
+ * 同一车道内仍然串行（跨境写库延迟高，并发只会互相抢连接），两条车道互不阻塞。
+ * 2026-12-14 之前所有任务共用一条队列：一轮 details 卡 14 分钟，
+ * 会把 30 分钟一轮的赔率和 21:45 的开奖抓取全挡在后面（队头阻塞）。
+ */
+const lanes = { high: Promise.resolve(), low: Promise.resolve() }
+/** 超时后已被 abort、但底层 Promise 还没落地的任务：结束前不再排同名任务，避免叠着跑。 */
+const zombies = new Set()
 
 const TASKS = [
   {
     name: 'expire',
     // 纯本地状态收敛，不发任何请求，所以不受销售时段闸门限制
     gate: false,
+    lane: 'high',
+    timeoutMs: 2 * 60_000,
     everyMs: MATCHES_MS,
     run: async () => {
       const summary = await expireStartedMatches({ pool })
@@ -79,9 +92,11 @@ const TASKS = [
     name: 'matches',
     // 非销售时段盘口不会变，抓了也是白跑
     gate: true,
+    lane: 'high',
+    timeoutMs: 5 * 60_000,
     everyMs: MATCHES_MS,
-    run: async () => {
-      const summary = await crawlMatches({ pool, config })
+    run: async ({ signal }) => {
+      const summary = await crawlMatches({ pool, config, signal })
       return `${summary.matches} 场 · 赔率变更 ${summary.changed} · 下架 ${summary.closed} · 跳过 ${summary.skipped}`
     },
   },
@@ -90,20 +105,24 @@ const TASKS = [
     // 开奖在赛后（19 点后结束的比赛第二天早上开奖），和销售时段无关。
     // 没有「已开赛但还没拿到赛果」的比赛就跳过，避免空转。
     gate: false,
+    lane: 'high',
+    timeoutMs: 5 * 60_000,
     everyMs: MATCHES_MS,
-    run: async () => {
+    run: async ({ signal }) => {
       if (!(await hasPendingResults(pool))) {
         return '无待开奖比赛，跳过'
       }
-      const summary = await crawlMatchResults({ pool, config, days: 3 })
+      const summary = await crawlMatchResults({ pool, config, days: 3, signal })
       return `${summary.matches} 场 · 变更 ${summary.changed} · 回写比分 ${summary.matchesSynced}`
     },
   },
   {
     name: 'history',
+    lane: 'low',
+    timeoutMs: 20 * 60_000,
     everyMs: EVERY_MS,
-    run: async () => {
-      const list = await crawlHistory({ pool, config })
+    run: async ({ signal }) => {
+      const list = await crawlHistory({ pool, config, signal })
       return list
         .map((item) => {
           if (item.error) {
@@ -119,14 +138,17 @@ const TASKS = [
   {
     name: 'details',
     gate: true,
+    lane: 'low',
+    timeoutMs: 30 * 60_000,
     everyMs: EVERY_MS,
-    run: async () => {
+    run: async ({ signal }) => {
       // 覆盖全部在售比赛，而不是只抓最近 10 场：伤停越全，分析越准
       const summary = await crawlDetails({
         pool,
         config,
         limit: config.detailsLimit,
         full: config.detailsFull,
+        signal,
       })
       return `${summary.matches} 场 · 伤停 ${summary.injuries} · 比分 ${summary.results} · 失败 ${summary.failed}`
     },
@@ -134,12 +156,15 @@ const TASKS = [
   {
     name: 'lineups',
     gate: config.lineupsGate,
+    lane: 'high',
+    timeoutMs: 5 * 60_000,
     everyMs: LINEUPS_MS,
-    run: async () => {
+    run: async ({ signal }) => {
       const summary = await crawlLineupsEspn({
         pool,
         windowHours: 2.5,
         limit: config.lineupsLimit,
+        signal,
       })
       return `${summary.matched} 场候选 · 入库 ${summary.found} · 球员 ${summary.players}`
     },
@@ -148,8 +173,31 @@ const TASKS = [
     name: 'official',
     // 每天定时预热，开盘前把官网数据刷一遍；不受销售时段限制
     gate: false,
+    lane: 'low',
+    timeoutMs: 40 * 60_000,
     everyMs: 0,
-    run: async () => describeOfficialResult(await crawlOfficialData({ pool, config })),
+    run: async ({ signal }) => describeOfficialResult(await crawlOfficialData({ pool, config, signal })),
+  },
+  {
+    name: 'draws',
+    // 每天开奖后单独抓一轮：双色球 21:15 直播、排列3/5 与大乐透 21:25 开奖。
+    // 3 小时的 history 轮次对开奖太慢（最多晚三小时），这里只抓 CRAWL_DRAW_GAMES。
+    gate: false,
+    lane: 'high',
+    timeoutMs: 10 * 60_000,
+    everyMs: 0,
+    run: async ({ signal }) => {
+      const list = await crawlHistory({ pool, config, gameKeys: config.drawGames, signal })
+      return list
+        .map((item) => {
+          if (item.error) {
+            return `${item.game}:失败(${item.error})`
+          }
+          const analysis = item.analysisComputed ? `+分析${item.analysisComputed}` : ''
+          return `${item.game}:${item.saved}${analysis}`
+        })
+        .join(' · ')
+    },
   },
 ]
 
@@ -163,33 +211,81 @@ async function runTask(task) {
   }
   busy.add(task.name)
   const startedAt = Date.now()
+  const timeoutMs = task.timeoutMs ?? 0
+  const controller = new AbortController()
+  let timer = null
+  let timedOut = false
+
+  console.log(
+    `[${stamp()}] ${task.name.padEnd(8)} start  车道=${task.lane === 'low' ? 'low' : 'high'}` +
+      ` 超时=${Math.round(timeoutMs / 60_000)}分钟`,
+  )
+
+  const work = Promise.resolve().then(() => task.run({ signal: controller.signal }))
+  // 超时以后 race 先抛了，work 之后若再失败不能变成未处理拒绝
+  work.finally(() => zombies.delete(task.name)).catch(() => {})
+
   try {
-    const detail = await task.run()
+    const detail =
+      timeoutMs > 0
+        ? await Promise.race([
+            work,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => {
+                timedOut = true
+                zombies.add(task.name)
+                controller.abort()
+                reject(new Error(`超时 ${Math.round(timeoutMs / 60_000)} 分钟，已中止`))
+                // 卡在数据库语句上的路径收到 abort 也要等语句超时（180s）；
+                // 再给一个完整超时窗口仍不结束，就强制放行，别让这条链路永远失联。
+                setTimeout(() => {
+                  if (zombies.delete(task.name)) {
+                    console.error(`[${stamp()}] ${task.name.padEnd(8)} 超时后仍未结束，已强制放行`)
+                  }
+                }, timeoutMs).unref?.()
+              }, timeoutMs)
+            }),
+          ])
+        : await work
     console.log(
       `[${stamp()}] ${task.name.padEnd(8)} ok  ${detail}  (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`,
     )
   } catch (error) {
     console.error(
-      `[${stamp()}] ${task.name.padEnd(8)} 失败 ${error instanceof Error ? error.message : String(error)}`,
+      `[${stamp()}] ${task.name.padEnd(8)} ${timedOut ? '超时' : '失败'} ` +
+        `${error instanceof Error ? error.message : String(error)}`,
     )
   } finally {
+    if (timer) {
+      clearTimeout(timer)
+    }
     busy.delete(task.name)
   }
 }
 
-/** 入队；同一任务已有排队项时跳过，避免堆积。 */
+/** 入队；同一任务已有排队项时跳过，避免堆积。车道按任务优先级选。 */
 function enqueue(task) {
   if (stopping || queued.has(task.name)) {
     return
   }
+  if (zombies.has(task.name)) {
+    console.log(`[${stamp()}] ${task.name.padEnd(8)} 跳过：上一轮超时后还未结束`)
+    return
+  }
   queued.add(task.name)
-  queue = queue.then(async () => {
-    try {
-      await runTask(task)
-    } finally {
-      queued.delete(task.name)
-    }
-  })
+  const lane = task.lane === 'low' ? 'low' : 'high'
+  lanes[lane] = lanes[lane]
+    .then(async () => {
+      try {
+        await runTask(task)
+      } finally {
+        queued.delete(task.name)
+      }
+    })
+    .catch((error) => {
+      // 车道链不能因为一次意外拒绝就断掉（后续 then 永不执行 → 整条车道失联）
+      console.error(`[crawler] ${lane} 车道异常：${error instanceof Error ? error.message : String(error)}`)
+    })
 }
 
 const kickoffs = []
@@ -240,22 +336,36 @@ TASKS.forEach((task, index) => {
   )
 })
 
-// 每日预热：北京时间 config.dailyHour:00 跑一轮「仅官方数据」
-const dailyTask = TASKS.find((task) => task.name === 'official')
-let dailyTimer = null
+// 每日定时任务：预热 09:00、开奖 21:45 + 22:10 兜底（时刻见 CRAWL_DAILY_HOUR / CRAWL_DRAW_*）
+// 用 label 当键，同一天时刻重排时替换旧句柄，数组/Map 不会每天长一条
+const dailyTimers = new Map()
 
-function scheduleDaily() {
-  const delay = msUntilNextDaily(config.dailyHour, 0)
-  console.log(
-    `  每日预热: 每天 ${String(config.dailyHour).padStart(2, '0')}:00（北京时间，约 ${Math.round(delay / 60_000)} 分钟后）`,
-  )
-  dailyTimer = setTimeout(() => {
-    enqueue(dailyTask)
-    scheduleDaily()
-  }, delay)
+function pad2(value) {
+  return String(value).padStart(2, '0')
 }
 
-scheduleDaily()
+function scheduleDaily(task, hour, minute, label) {
+  const delay = msUntilNextDaily(hour, minute)
+  console.log(
+    `  每日${label}: 每天 ${pad2(hour)}:${pad2(minute)}（北京时间，约 ${Math.round(delay / 60_000)} 分钟后）`,
+  )
+  const timer = setTimeout(() => {
+    enqueue(task)
+    scheduleDaily(task, hour, minute, label)
+  }, delay)
+  dailyTimers.set(label, timer)
+}
+
+scheduleDaily(TASKS.find((task) => task.name === 'official'), config.dailyHour, 0, '预热')
+
+dailySlots(config.drawHour, config.drawMinute, config.drawRetryMinutes).forEach((slot, index) => {
+  scheduleDaily(
+    TASKS.find((task) => task.name === 'draws'),
+    slot.hour,
+    slot.minute,
+    index === 0 ? '开奖抓取' : '开奖兜底',
+  )
+})
 
 console.log('─'.repeat(64))
 console.log('ticai 本地爬虫已启动（抓取在本机，写入云端数据库）')
@@ -266,6 +376,11 @@ try {
 }
 console.log(
   `  调度   : matches 每 ${config.matchesMinutes} 分钟 · lineups 每 ${config.lineupsMinutes} 分钟 · history/details 每 ${config.intervalMinutes} 分钟`,
+)
+console.log(
+  '  队列   : high（expire/matches/results/lineups/draws）与 low（history/details/official）双车道，单任务超时 ' +
+    `${Math.round(Math.min(...TASKS.map((task) => task.timeoutMs ?? 0)) / 60_000)}–` +
+    `${Math.round(Math.max(...TASKS.map((task) => task.timeoutMs ?? 0)) / 60_000)} 分钟`,
 )
 console.log(`  销售时段: 平日 ${config.betWindowWeekday} · 周末 ${config.betWindowWeekend}（北京时间）`)
 console.log('  退出   : Ctrl+C')
@@ -284,8 +399,8 @@ function shutdown(signal) {
   for (const handle of intervals) {
     clearInterval(handle)
   }
-  if (dailyTimer) {
-    clearTimeout(dailyTimer)
+  for (const handle of dailyTimers.values()) {
+    clearTimeout(handle)
   }
   for (const timer of catchUps.values()) {
     clearTimeout(timer)

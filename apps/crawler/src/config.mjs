@@ -42,6 +42,19 @@ function intEnv(name, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
 }
 
+/** 允许 0（=关掉兜底重试），所以不能复用 intEnv——它把 0 当无效值。 */
+function minutesEnv(name, fallback, max) {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') {
+    return fallback
+  }
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback
+  }
+  return Math.min(Math.floor(parsed), max)
+}
+
 export function createConfig() {
   const ssl = (process.env.DATABASE_SSL ?? '').toLowerCase()
 
@@ -79,6 +92,16 @@ export function createConfig() {
     lineupsGate: (process.env.CRAWL_LINEUPS_GATE ?? '0') !== '0',
     // 每日预热：北京时间几点整跑一轮「仅官方数据」（不受销售时段限制）
     dailyHour: Math.min(intEnv('CRAWL_DAILY_HOUR', 9), 23),
+    // 每日开奖抓取：双色球 21:15 直播、排列3/5 与大乐透 21:25 开奖，数据一般 21:30–21:40 可查；
+    // 默认 21:45 抓一轮，22:10 再兜底一次（上游偶尔晚十几分钟才出结果）
+    drawHour: Math.min(intEnv('CRAWL_DRAW_HOUR', 21), 23),
+    drawMinute: Math.min(intEnv('CRAWL_DRAW_MINUTE', 45), 59),
+    drawRetryMinutes: minutesEnv('CRAWL_DRAW_RETRY_MINUTES', 25, 180),
+    // 每日开奖任务只抓这几个彩种：全六彩种交给 3 小时的 history 轮次
+    drawGames: (process.env.CRAWL_DRAW_GAMES || 'pl5,dlt,ssq')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
     retries: intEnv('CRAWL_RETRIES', 2),
     historyPageSize: intEnv('CRAWL_HISTORY_PAGE_SIZE', 100),
     maxPages: intEnv('CRAWL_MAX_PAGES', 200),

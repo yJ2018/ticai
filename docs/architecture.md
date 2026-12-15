@@ -203,7 +203,7 @@ flowchart TB
     C1["tasks：matches / results / history"]
     C2["tasks：details / lineups / expire / official"]
     C3["normalize / http / bet-window / daily-schedule"]
-    C4["daemon：串行队列 + 销售时段闸门"]
+    C4["daemon：双车道队列 + 任务超时 + 销售时段闸门 + 每日开奖（21:45 / 22:10）"]
     C5["history 写完开奖 → 重算分析快照"]
     DB[("PostgreSQL 24 表 + 3 视图")]
   end
@@ -305,7 +305,7 @@ D:\ticai
 │     ├─ src/tasks/official.mjs# 每日 09:00 官方数据预热
 │     ├─ src/normalize.mjs     # 上游 → 库字段，赛果 key 推导，福彩号码/奖级映射
 │     ├─ src/bet-window.mjs    # 竞彩销售时段闸门
-│     └─ src/daemon.mjs        # 常驻调度器：串行队列 + 开盘补跑
+│     └─ src/daemon.mjs        # 常驻调度器：双车道队列 + 任务超时 + 开盘补跑
 ├─ db/
 │  ├─ migrations/              # 0001_init → 0015_welfare_analysis_kind
 │  ├─ seed/                    # 六彩种字典（体彩 4 + 福彩 2）
@@ -1402,19 +1402,22 @@ flowchart LR
 | `lineups` | ESPN | `match_lineup` / `match_lineup_player` / `player` | 每 20 分钟，赛前 2.5 小时窗口 |
 | `expire` | —（纯本地） | `match.sell_status` | 每 30 分钟 |
 | `official` | 体彩 | 上面几类官方数据 | **每天 09:00**（开盘前预热） |
+| `draws` | 体彩 + 福彩 | `lottery_draw` / `lottery_prize_level` | **每天 21:45 + 22:10 兜底**（只抓排列5 / 大乐透 / 双色球，开奖后 20 分钟内入库） |
 
 调度规则（`daemon.mjs`）：
 
 - **销售时段闸门**：平日 11:00–22:00、周末 11:00–23:00（北京时间）。非销售时段盘口不变，`matches` / `details` 直接跳过；`lineups`（ESPN，不发体彩请求）、`history`、`results` 与 `expire` 不受限。
 - **开盘补跑**：被闸门跳过时按开盘时刻排一次性定时器，11:00 立刻抓一轮，不用等下一个 30 分钟周期。
-- **串行队列**：跨境写库延迟高，几条链路排队执行；上一轮没跑完时同一任务不会重复入队。
+- **双车道队列**：`high`（expire / matches / results / lineups / draws）与 `low`（history / details / official）各自串行、互不阻塞——同车道内跨境写库延迟高，并发只会互相抢连接；跨车道分开是为了不让一轮 14 分钟的 `details` 挡住 30 分钟的赔率与 21:45 的开奖。上一轮没跑完时同一任务不会重复入队。
+- **任务超时**：每个任务有单轮超时（high 2–10 分钟、low 20–40 分钟）；超时会 `abort` 任务级 `AbortSignal`（`http.mjs` 的 `fetchJson` 不再重试、`sleep` 立刻结束）并释放车道；超时后底层还没落地的任务记为"僵尸"，它结束前不再排同名任务，超过再加一个超时窗口仍未结束则强制放行。
 - **已开赛兜底**：体彩在结算前仍会返回已开赛的比赛，`matches` 写库时按 `kickoff_at <= now()` 一律记 `closed`，否则会把 `expire` 的结果改回在售。
 - **跨零点日期**：`businessDate` 是销售日，凌晨场次的真实比赛日在元素 `matchDate` 上；`kickoff_at` 用 `resolveMatchDate` 拼日期。只按销售日拼会把凌晨场次提前 24 小时，上面那条兜底会连带把在售状态和阵容一起藏掉。
 - **崩溃自愈**：`scripts/crawl-supervisor.mjs`（`npm run crawl:supervised`）包一层子进程，`daemon.mjs` 任何原因退出都按 5s→60s 退避重启，日志仍写同一份 stdout。2026-11-03 的停更就是没有这层：`matches` 跨境写库时连接被上游重置（`write ECONNRESET`），借出中的 `pg` Client 在无监听器的情况下 `emit('error')`，Node 按未捕获异常直接退出，之后一整天无人写库。
 - **借出连接必须挂 error 监听**：连接池只兜住「空闲连接」的 `error`；`pool.connect()` 借出的 Client 一旦被断开，没有监听器就会带走整个进程。`db.mjs` 给每个借出 Client 挂一次监听（只记日志，失败仍由本次 query 的 reject 返回），并在回滚也失败时用 `release(error)` 销毁坏连接而不是放回池里。
-- **中断记账收尾**：启动时把 10 分钟前还停在 `running` 的 `crawl_run` 标成 `failed`（`failOrphanRuns`），否则崩溃留下的半条记录会一直污染排障与新鲜度判断。
+- **中断记账收尾**：启动时把 10 分钟前还停在 `running` 的 `crawl_run` 标成 `failed`（`failOrphanRuns`）；此外每条链路每轮 `startRun` 前会清掉同 source 超过 50 分钟的 `running` 记录（`failStaleRuns`），不再等下次重启才收尾。
+- **看门狗**：`scripts/crawl-watchdog.ps1` 每 10 分钟（Windows 计划任务 `ticai-crawl-watchdog`）检查 supervisor/daemon 是否活着、缺失就拉起，并用 `scripts/crawl-watch.mjs --db` 按 `health-rules.mjs` 判定数据新鲜度（异常写 `.tmp/crawl-watchdog.log` + 弹窗）；`.github/workflows/crawl-watch.yml` 每 30 分钟在 GitHub Actions 上查 `https://yujun426.online/api/health`，数据陈旧时该工作流失败并通知。宿主机电源用 `scripts/crawl-host-awake.ps1` 设成插电不睡眠（Modern Standby 笔记本空闲 60 分钟会睡，2026-12-14 因此停更 7 小时）。
 
-单测覆盖：`normalize`（赛程/开奖/伤停）、`results`（赛果推导：比分 key、半全场、让球、总进球封顶、日期切块）、`daily-schedule`（09:00 倒计时）、`bet-window`（开盘边界与补跑倒计时），共 40 个；API 侧 52 个，覆盖 `reshape`、`prompt`、`parlay-prompt`、`match-detail`、`settlement`、`request-security`、`wechat`。
+单测覆盖：`normalize`（赛程/开奖/伤停）、`results`（赛果推导：比分 key、半全场、让球、总进球封顶、日期切块）、`daily-schedule`（09:00 / 开奖时刻与兜底槽位）、`bet-window`（开盘边界与补跑倒计时）、`health-rules`（看门狗阈值）、`http`（任务取消），共 78 个；API 侧 52 个，覆盖 `reshape`、`prompt`、`parlay-prompt`、`match-detail`、`settlement`、`request-security`、`wechat`。
 
 四个关键事实（实测）：
 
@@ -1450,7 +1453,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | 1 | 只读接口无鉴权 | `apps/api/src/app.mjs` | 赛事 / 开奖 / 赛果可被任意调用；AI 接口有 IP 限流，其余没有 |
 | 2 | 跨境数据库往返 | `apps/api/src/db.mjs` | 单次写 100–300ms，批量抓取变慢（`matches` 一轮 ~14s）；Neon 免费档连接数按池化端点计，别把 `DATABASE_POOL_MAX` 开大 |
-| 3 | 爬虫依赖本机长驻 | `apps/crawler/src/daemon.mjs` | 机器关机/休眠就没有新数据；可用系统计划任务兜底跑 `official` |
+| 3 | 爬虫依赖本机长驻 | `apps/crawler/src/daemon.mjs` | 机器关机/休眠就没有新数据；已加电源设置（插电不睡）、本机看门狗（每 10 分钟拉起 + 弹窗告警）与 GitHub Actions 外部巡检告警，但彻底解决仍需搬到常开主机 |
 
 ### 中
 
@@ -2049,4 +2052,3 @@ Prisma Postgres 免费档（2 GB 存储 + 20 万次操作/月，一次查询算�
   与系统里的 5432 服务互不影响，整条链路可以离线跑。
 - 长驻进程（爬虫）用 WMI `Win32_Process.Create` 拉起，父进程是 `WmiPrvSE.exe`：不挂在终端 / 编辑器的进程树上，
   关窗口、重启 DSH 都不会被带走；`scripts/crawl-start.ps1` 封装了这一步。
-

@@ -149,6 +149,9 @@ GET https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice
 | `CRAWL_LINEUPS_GATE` | 0 | 阵容是否也过销售时段闸门（默认不过，凌晨场次的名单在停售时段公布） |
 | `CRAWL_DETAILS_FULL` | 1 | `details` 是否抓全部 7 个源（关掉只抓伤停） |
 | `CRAWL_DAILY_HOUR` | 9 | 每天几点跑 `official` 预热（北京时间） |
+| `CRAWL_DRAW_HOUR` / `CRAWL_DRAW_MINUTE` | `21` / `45` | 每天几点跑 `draws` 抓开奖（北京时间） |
+| `CRAWL_DRAW_RETRY_MINUTES` | 25 | 开奖兜底重试的间隔（分钟，0 = 不重试）；默认 22:10 再跑一次 |
+| `CRAWL_DRAW_GAMES` | `pl5,dlt,ssq` | 每日开奖任务只抓这几个彩种 |
 | `BET_WINDOW_WEEKDAY` / `BET_WINDOW_WEEKEND` | `11:00-22:00` / `11:00-23:00` | 竞彩销售时段闸门 |
 
 ### 阵容抓取（ESPN 官方首发）
@@ -188,9 +191,12 @@ npm run crawl:daemon       # 裸跑：调试时用，挂掉不会自己起来
 > 借出中的 `pg` 连接没有 `error` 监听器，Node 按未捕获异常直接退出；外层没人重启，数据停更一天。
 > 现在 `db.mjs` 给每个借出的 Client 挂一次监听器（只记日志，本轮失败仍由 query 的 reject 上报），
 > 回滚也失败时用 `release(error)` 销毁坏连接；`scripts/crawl-supervisor.mjs` 再兜一层重启；
-> 启动时还会把 10 分钟前残留的 `running` 记账收尾成 `failed`，避免半条记录污染新鲜度判断。
+> 启动时还会把 10 分钟前残留的 `running` 记账收尾成 `failed`；每条链路每轮开始前也会清掉自己
+> 超过 50 分钟的 `running` 记账（`startRun` 里的 `failStaleRuns`），避免半条记录污染新鲜度判断。
 
-内置六条独立任务（`expire` 纯本地，不发请求），各自频率不同、串行执行（跨境写库延迟高，并发只会互相抢连接）：
+内置六条周期任务（`expire` 纯本地，不发请求）和两个每日定时任务（`official` 预热、`draws` 开奖抓取），
+各自频率不同，分 **high / low 两条车道**执行（同车道内串行——跨境写库延迟高，并发只会互相抢连接；
+两条车道互不阻塞）：
 
 | 链路 | 频率 | 说明 |
 | --- | --- | --- |
@@ -200,13 +206,58 @@ npm run crawl:daemon       # 裸跑：调试时用，挂掉不会自己起来
 | `lineups` | 每 20 分钟（`CRAWL_LINEUPS_MINUTES`） | 赛前 2.5 小时内、还没有官方名单的比赛，从 ESPN 抓首发 |
 | `history` | 每 3 小时（`CRAWL_INTERVAL_MINUTES`） | 六个彩种各 100 期，体彩 + 福彩两套上游，约 4–5 分钟 |
 | `details` | 每 3 小时（`CRAWL_INTERVAL_MINUTES`） | 伤停 + 积分/交锋/近况/射手（7 个源），约 5 分钟 |
+| `official` | 每天 09:00（`CRAWL_DAILY_HOUR`） | 只刷体彩官网：赛程赔率 + 开奖 + 伤停赛果，不含阵容 |
+| `draws` | 每天 21:45 + 22:10 兜底（`CRAWL_DRAW_*`） | 只抓 `CRAWL_DRAW_GAMES`（默认排列5 / 大乐透 / 双色球）开奖，开奖后 20 分钟内入库 |
 
 > 2026-10 起「赛果」不再逐场抓：官网赛果开奖接口
 > `getUniformMatchResultV1` 支持按日期区间分页（一次 100 条），
 > 一天的全部场次 1–2 个请求就够。`details` 的默认 feed 因此只剩伤停，
 > 每场请求数从 2 次降到 1 次。
 
-六条任务错开 5 秒启动、串行排队；上一轮没跑完时同一任务不会重复入队。
+| 任务 | 车道 | 单轮超时 | 说明 |
+| --- | --- | --- | --- |
+| `expire` / `matches` / `results` / `lineups` / `draws` | high | 2 / 5 / 5 / 5 / 10 分钟 | 时间敏感、单轮短；不会被慢任务挡住 |
+| `history` / `details` / `official` | low | 20 / 30 / 40 分钟 | 重、慢；卡住也不影响 high 车道 |
+
+六条周期任务错开 5 秒启动；每日任务到点直接入对应车道。上一轮没跑完时同一任务不会重复入队。
+每个任务有单轮超时：超时会 `abort` 在途 HTTP 请求并释放车道（`fetchJson` 不再重试、退避等待立刻结束）；
+超时后底层还没落地的任务记为"僵尸"，它结束前不再排同名任务。
+
+> **2026-12-14 队头阻塞**：所有任务曾共用一条 FIFO 队列，一轮 `details` 卡 14 分钟会把 30 分钟一轮的
+> 赔率和 21:45 的开奖全挡在后面；笔记本 Modern Standby 睡一晚后，`details`/`official` 还出现过
+> 跨睡眠几小时甚至 40 小时才结束的记录。现在拆成两条车道 + 每任务超时。
+
+开奖时刻为什么这么排：双色球每周二 / 四 / 日 21:15 直播开奖，排列3、排列5 与大乐透 21:25 开奖
+（大乐透只在周一 / 三 / 六），官方数据一般 21:30–21:40 可查。`draws` 默认 21:45 抓一轮，
+22:10 再兜底一次——上游偶尔晚十几分钟才出结果，没有兜底就得等 3 小时的 `history` 轮次。
+
+### 看门狗与宿主机
+
+**宿主机别睡**：这台是 Modern Standby 笔记本，接电空闲 60 分钟就会自动待机，爬虫跟着暂停、
+连接全部断掉（2026-12-14 因此停更 7 小时）。一次性设置：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\crawl-host-awake.ps1
+# 改回原先的 60 分钟待机：加 -Revert
+```
+
+**本机看门狗**（自愈 + 弹窗告警），每 10 分钟跑一次：
+
+```powershell
+schtasks /Create /F /TN ticai-crawl-watchdog /SC MINUTE /MO 10 /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File D:\ticai\scripts\crawl-watchdog.ps1"
+```
+
+- supervisor 不在就调 `scripts\crawl-start.ps1` 重新拉起；supervisor 在但 daemon 不在时等 20 秒再判断；
+- 用 `node scripts\crawl-watch.mjs --db` 查库里的数据新鲜度，异常写 `.tmp\crawl-watchdog.log` 并弹窗
+  （3 小时内同一组告警只弹一次）。
+
+**外部看门狗**（笔记本合盖 / 断网 / 进程被杀时也能告警）：`.github/workflows/crawl-watch.yml`
+每 30 分钟在 GitHub Actions 上跑 `node scripts/crawl-watch.mjs --url=https://yujun426.online/api/health`，
+数据陈旧时这一步失败，GitHub 按工作流失败通知仓库维护者。
+
+两条看门狗共用 [health-rules.mjs](src/health-rules.mjs) 的判定：history > 8 小时、matches 交易时段 >
+2 小时 / 停售时段 > 16 小时、details 交易时段 > 6 小时 / 停售时段 > 18 小时、分析快照 `stale > 0`。
+手动检查：`node scripts/crawl-watch.mjs --db`（直接查库）或 `node scripts/crawl-watch.mjs`（查线上接口）。
 
 ### 只在能投注的时候抓
 
@@ -269,7 +320,7 @@ EnvironmentFile=/opt/ticai/.env
 ExecStart=/usr/bin/node apps/crawler/src/index.mjs matches
 ```
 
-配一个 `OnUnitActiveSec=60s` 的 timer 即可；开奖用单独的 timer，晚 21:30 之后每 10 分钟跑一次。
+配一个 `OnUnitActiveSec=60s` 的 timer 即可；开奖不用另配 timer——daemon 的 `draws` 任务已经内置 21:45 + 22:10 两枪。
 
 回灌的耗时参考：6 个彩种 × 100 期/页（福彩约 21 页/彩种），单页约 1–2 s，全量约 100 页、几分钟；中途断了直接重跑即可（幂等）。
 

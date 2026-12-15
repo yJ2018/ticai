@@ -61,12 +61,12 @@ const CLOSE_STALE = `
   where sell_status = 'on_sale' and last_seen_at < $1
 `
 
-export async function crawlMatches({ pool, config, log = console.log }) {
+export async function crawlMatches({ pool, config, log = console.log, signal }) {
   const runId = await startRun(pool, { source: 'sporttery.matches' })
   const summary = { matches: 0, changed: 0, skipped: 0, closed: 0 }
 
   try {
-    const groups = await fetchMatches(config)
+    const groups = await fetchMatches(config, { signal })
 
     // 用数据库时钟做基准，避免本机时钟漂移误伤
     const { rows: clock } = await pool.query('select now() as now')
@@ -77,8 +77,10 @@ export async function crawlMatches({ pool, config, log = console.log }) {
       const teamIds = new Map()
 
       for (const group of groups) {
+        signal?.throwIfAborted?.()
         const businessDate = group?.businessDate
         for (const item of group?.subMatchList ?? []) {
+          signal?.throwIfAborted?.()
           let row
           try {
             row = normalizeMatch(item, businessDate)

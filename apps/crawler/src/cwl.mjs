@@ -21,7 +21,7 @@ const CWL_HEADERS = {
 
 export async function fetchWelfareHistoryPage(
   config,
-  { name, pageNo = 1, pageSize = 100, fetchImpl } = {},
+  { name, pageNo = 1, pageSize = 100, fetchImpl, signal } = {},
 ) {
   if (!name) {
     throw new Error('福彩开奖接口必须指定彩种 name')
@@ -47,6 +47,7 @@ export async function fetchWelfareHistoryPage(
     timeoutMs: config.timeoutMs,
     retries: config.retries,
     fetchImpl,
+    signal,
     headers: {
       ...CWL_HEADERS,
       'cache-control': 'no-cache',
