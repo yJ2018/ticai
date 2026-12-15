@@ -36,7 +36,7 @@ export function createPredictionTrackHandlers(config) {
 
   async function resolveGame(gameKey) {
     if (!GAME_PATTERN.test(gameKey)) {
-      throw new HttpError(400, 'game 参数不合法（用 pl5 / qxc 或体彩 gameNo）')
+      throw new HttpError(400, 'game 参数不合法（用 pl3 / pl5 / qxc 或体彩 gameNo）')
     }
     const game = await loadGameRow(runQuery, gameKey)
     if (!game) {

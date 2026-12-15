@@ -1,7 +1,16 @@
 import { query, withTransaction } from '../db.mjs'
 import { HttpError } from '../lib.mjs'
 import { pickClosingOdds } from '../closing-odds.mjs'
-import { judgeLotteryBet, LOTTERY_GAMES, MAX_LOTTERY_UNITS, normalizeLotteryNumbers, resolveLotteryGame } from '../lottery-settlement.mjs'
+import {
+  computeLotteryUnits,
+  describeLotteryNumbers,
+  judgeLotteryBet,
+  LOTTERY_GAMES,
+  lotteryNumberText,
+  MAX_LOTTERY_UNITS,
+  normalizeLotteryNumbers,
+  resolveLotteryGame,
+} from '../lottery-settlement.mjs'
 import { computePlanMetrics, parsePassType, settleBet } from '../settlement.mjs'
 import { getResultsByIds, getSettlementContextByIds } from './results.mjs'
 
@@ -181,15 +190,11 @@ export async function createBet(config, userId, body) {
   return getBet(config, userId, betId)
 }
 
-function pad2(value) {
-  return String(value).padStart(2, '0')
-}
-
-/** 彩票注单：号码 + 倍数；单式/复式都由服务端算注数，前端只是输入辅助。 */
+/** 彩票注单：号码 + 玩法 + 倍数；单式/复式/胆拖都由服务端算注数，前端只是输入辅助。 */
 export function buildLotteryBet(body) {
   const game = resolveLotteryGame(body?.game ?? body?.gameNo)
   if (!game) {
-    throw new HttpError(400, '不支持的彩种（排列五 / 七星彩 / 大乐透 / 双色球 / 快乐8）')
+    throw new HttpError(400, '不支持的彩种（排列3 / 排列5 / 七星彩 / 大乐透 / 双色球 / 快乐8）')
   }
 
   const normalized = normalizeLotteryNumbers(game.key, body?.numbers)
@@ -208,15 +213,17 @@ export function buildLotteryBet(body) {
   }
 
   const numbers = normalized.numbers
-  const numberText = game.positional
-    ? numbers.main.map((group) => group.join(',')).join(' | ')
-    : game.extraCount > 0
-      ? `${numbers.main.map(pad2).join(' ')} + ${numbers.extra.map(pad2).join(' ')}`
-      : numbers.main.map(pad2).join(' ')
+  const descriptor = describeLotteryNumbers(game.key, numbers)
+  const playTitle = descriptor?.play && descriptor.play !== 'normal' ? descriptor.playLabel : ''
+  const methodTitle = descriptor?.method === 'dantuo' ? '胆拖' : ''
+  const labelText = [playTitle, methodTitle].filter(Boolean).join(' ')
+  const numberText = lotteryNumberText(game.key, numbers)
   const title =
     normalized.mode === 'multiple'
-      ? `${game.name} 复式 ${normalized.units} 注`.slice(0, 64)
-      : `${game.name} ${numberText}`.slice(0, 64)
+      ? `${game.name}${labelText ? ` ${labelText}` : ''}${
+          methodTitle ? '' : ' 复式'
+        } ${normalized.units} 注`.slice(0, 64)
+      : `${game.name}${labelText ? ` ${labelText}` : ''} ${numberText}`.slice(0, 64)
 
   return {
     game,
@@ -378,14 +385,33 @@ async function hydrate(config, betRows, legsByBet, { withClosing = true } = {}) 
     }
     const draw = findNextDraw(drawsByGame.get(row.lottery_game_no), row.placed_at)
     const numbers = row.lottery_numbers ?? { main: [], extra: [] }
+    const descriptor = describeLotteryNumbers(game.key, numbers) ?? {
+      play: '',
+      method: 'normal',
+      pick: null,
+      playLabel: '',
+      methodLabel: '',
+    }
+    const combos = computeLotteryUnits(game.key, numbers)
     const judged = judgeLotteryBet(game.key, numbers, draw)
-    lotteryByBet.set(String(row.id), { game, numbers, judged })
+    lotteryByBet.set(String(row.id), { game, numbers, judged, descriptor, combos })
   }
 
   return betRows.map((row) => {
     if (row.kind === 'lottery') {
       const info = lotteryByBet.get(String(row.id))
-      const judged = info?.judged ?? { status: 'pending', tier: null, hits: { main: 0, extra: 0 }, matchedMain: [], draw: null }
+      const judged = info?.judged ?? {
+        status: 'pending',
+        tier: null,
+        tiers: [],
+        winningUnits: 0,
+        hits: { main: 0, extra: 0 },
+        matchedMain: [],
+        matchedExtra: [],
+        matchedDanMain: [],
+        matchedDanExtra: [],
+        draw: null,
+      }
       return {
         id: String(row.id),
         kind: 'lottery',
@@ -408,14 +434,12 @@ async function hydrate(config, betRows, legsByBet, { withClosing = true } = {}) 
           gameNo: row.lottery_game_no,
           name: info?.game.name ?? '',
           positional: info?.game.positional ?? false,
-          mode: info?.game.positional
-            ? info?.numbers.main.some((group) => group.length > 1)
-              ? 'multiple'
-              : 'single'
-            : (info?.numbers.main.length ?? 0) > (info?.game.singleMain ?? 5) ||
-                (info?.numbers.extra.length ?? 0) > (info?.game.singleExtra ?? 2)
-              ? 'multiple'
-              : 'single',
+          mode: (info?.combos ?? 0) > 1 ? 'multiple' : 'single',
+          play: info?.descriptor.play ?? '',
+          method: info?.descriptor.method ?? 'normal',
+          pick: info?.descriptor.pick ?? null,
+          playLabel: info?.descriptor.playLabel ?? '',
+          methodLabel: info?.descriptor.methodLabel ?? '',
           numbers: info?.numbers ?? { main: [], extra: [] },
           tier: judged.tier,
           tiers: judged.tiers,
@@ -423,6 +447,8 @@ async function hydrate(config, betRows, legsByBet, { withClosing = true } = {}) 
           hits: judged.hits,
           matchedMain: judged.matchedMain,
           matchedExtra: judged.matchedExtra ?? [],
+          matchedDanMain: judged.matchedDanMain ?? [],
+          matchedDanExtra: judged.matchedDanExtra ?? [],
           draw: judged.draw,
         },
       }

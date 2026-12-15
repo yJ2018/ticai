@@ -397,7 +397,7 @@ data: {"model":"deepseek-flash","finishReason":"stop","truncated":false,"usage":
 快乐8（选十 10 码）。每期记录开奖前给出的推荐、实际开奖、命中个数与奖级，
 同时返回累计命中率、30/100/300/1000 期窗口、命中分布与奖级分布。
 
-> 与 `2.2.3` 的位次型归档互补：排列五 / 七星彩用逐位 Top1/Top3，号码池彩种用本接口。
+> 与 `2.2.3` 的位次型归档互补：排列3 / 排列五 / 七星彩用逐位 Top1/Top3，号码池彩种用本接口。
 > 归档同样是 **walk-forward**：第 N 期只用第 1..N-1 期数据（`throughIssue` 可自证）；
 > 数据来源 `lottery_recommendation_track`，由爬虫开奖入库后增量补，
 > 首次回填执行 `npm run track:hits`。
@@ -1098,31 +1098,47 @@ Node 回退 [engine.mjs](../apps/api/src/recommend/engine.mjs) 与之对拍，�
 
 响应 `201`，body 与列表中的单条结构一致（已带实时结算）。
 
-#### 3.10.1 彩票选号（排列五 / 七星彩 / 大乐透 / 双色球 / 快乐8，支持复式）
+#### 3.10.1 彩票选号（排列3 / 排列5 / 七星彩 / 大乐透 / 双色球 / 快乐8，支持直选、组选、复式、胆拖）
 
 同一个 `POST /api/bets`，用 `kind: "lottery"` 区分（不传 `kind` 仍是足球）：
 
 ```json
+{ "kind": "lottery", "game": "pl3", "numbers": { "play": "direct", "main": [[1], [2], [3]], "extra": [] }, "multiple": 1 }
+{ "kind": "lottery", "game": "pl3", "numbers": { "play": "group3", "main": [1, 2], "extra": [3] }, "multiple": 1 }
+{ "kind": "lottery", "game": "pl3", "numbers": { "play": "group6", "main": [1, 2, 4], "extra": [] }, "multiple": 1 }
 { "kind": "lottery", "game": "dlt", "numbers": { "main": [1, 6, 10, 15, 32, 33], "extra": [3, 8, 9] }, "multiple": 1 }
+{ "kind": "lottery", "game": "dlt", "numbers": { "play": "normal", "method": "dantuo", "main": [10, 15, 32, 33], "extra": [3, 8], "dan": { "main": [1, 6], "extra": [] } }, "multiple": 1 }
 { "kind": "lottery", "game": "ssq", "numbers": { "main": [3, 9, 16, 20, 25, 30], "extra": [5] }, "multiple": 1 }
-{ "kind": "lottery", "game": "kl8", "numbers": { "main": [1, 8, 12, 20, 25, 33, 41, 55, 66, 78], "extra": [] }, "multiple": 1 }
+{ "kind": "lottery", "game": "kl8", "numbers": { "play": "select", "pick": 5, "main": [1, 8, 12, 20, 25], "extra": [] }, "multiple": 1 }
+{ "kind": "lottery", "game": "kl8", "numbers": { "play": "select", "pick": 5, "method": "dantuo", "main": [8, 12, 20, 25], "extra": [], "dan": { "main": [1], "extra": [] } }, "multiple": 1 }
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `game` | `pl5` / `qxc` / `dlt` / `ssq` / `kl8`，也接受 gameNo `350133` / `04` / `85` / `ssq` / `kl8` |
-| `numbers.main` | 排列五：5 个位次（每位 0–9）；七星彩：7 个位次，前六位 0–9、**末位 0–14**；大乐透：前区号码池（≥5 个，1–35）；双色球：红球号码池（≥6 个，1–33）；快乐8：**正好 10 个**选十号码（1–80） |
-| `numbers.extra` | 大乐透：后区号码池（≥2 个，1–12）；双色球：蓝球号码池（≥1 个，1–16）；其他彩种传 `[]` |
+| `game` | `pl3` / `pl5` / `qxc` / `dlt` / `ssq` / `kl8`，也接受 gameNo `35` / `350133` / `04` / `85` / `ssq` / `kl8` |
+| `numbers.play` | 玩法：排列3 `direct`（直选）/ `group3`（组选3）/ `group6`（组选6）；排列5 / 七星彩 `direct`；大乐透 / 双色球 `normal`；快乐8 `select`。缺省按彩种默认值补齐 |
+| `numbers.method` | `normal`（单式 / 复式）或 `dantuo`（胆拖，仅大乐透 / 双色球 / 快乐8 选二~选十）；缺省 `normal` |
+| `numbers.main` | 直选：每位一个数组（排列3 3 位 0–9；排列5 5 位 0–9；七星彩 7 位，前六位 0–9、**末位 0–14**）；组选3：重号数字池；组选6：所选不同数字池；大乐透 / 双色球普通：前区 / 红球池（大乐透 ≥5 个 1–35，双色球 ≥6 个 1–33）；胆拖：前区 / 红球的拖码池；快乐8：所选号码或胆拖的拖码池（1–80） |
+| `numbers.extra` | 组选3：单号数字池；大乐透：后区号码池（≥2 个，1–12）；双色球：蓝球号码池（≥1 个，1–16）；快乐8 传 `[]` |
+| `numbers.pick` | 快乐8 选几（1–10，缺省 10） |
+| `numbers.dan` | 胆拖的胆码：`{ "main": 主区胆码, "extra": 次区胆码 }`；每注都带胆码，拖码补足单式个数。大乐透至少一区有胆码，无胆码的区必须正好按单式个数选；双色球红球必须有 1–5 个胆码且蓝球不支持胆码；快乐8 选二~选十至少 1 个胆码，胆码+拖码需多于选几 |
 
-- **注数**：排列五/七星彩 = 各位数字个数的乘积；大乐透 = `C(前区个数,5) × C(后区个数,2)`；
-  双色球 = `C(红球个数,6) × C(蓝球个数,1)`；快乐8 选十固定 10 个号码 = 1 注。
-  `multiple` 1–50；`units = 注数 × 倍数`，`amount = 2 × units`；单张最多 **1000 注（2000 元）**，超出 `400`。
-- 号码由服务端再校验（位次非空、范围、池内排重；快乐8 必须正好 10 个），前端选号器只是输入辅助。
+- **注数**：
+  - 排列5 / 七星彩直选、排列3直选 = 各位数字个数的乘积；
+  - 排列3 组选3 = `重号个数 × 单号个数`；组选6 = `C(号码个数, 3)`；
+  - 大乐透 / 双色球普通 = `C(前区/红球个数, 单式主码数) × C(后区/蓝球个数, 单式次码数)`；
+  - 胆拖：每区 `C(拖码个数, 单式个数 − 胆码个数)`，两区相乘；
+  - 快乐8 = `C(号码个数, 选几)`，胆拖为 `C(拖码个数, 选几 − 胆码个数)`；
+  - `multiple` 1–50；`units = 注数 × 倍数`，`amount = 2 × units`；单张最多 **1000 注（2000 元）**，超出 `400`。
+- 号码由服务端再校验（位次非空、范围、池内排重、胆码与拖码不重复、胆拖组合数下限），前端选号器只是输入辅助。
 - 返回的单条结构：`kind: "lottery"`，`passTypes` / `legs` 为空，另带
-  `lottery: { gameKey, gameNo, name, positional, mode, numbers, tier, tiers, winningUnits, hits, matchedMain, matchedExtra, draw }`。
-- 判定：取 `placedAt` 之后该彩种第一场开奖（`lottery_draw`）。排列五 / 七星彩按位全中记一等奖；
-  大乐透按官方九个奖级、双色球按六个奖级（复式用组合数算各奖级注数）、快乐8 按选十奖级；
-  浮动奖金不代算，`payout` 恒为 `0`，以官方公告为准。
+  `lottery: { gameKey, gameNo, name, positional, mode, play, method, pick, playLabel, methodLabel, numbers, tier, tiers, winningUnits, hits, matchedMain, matchedExtra, matchedDanMain, matchedDanExtra, draw }`。
+- 判定：取 `placedAt` 之后该彩种第一场开奖（`lottery_draw`）。
+  - 排列3：直选按位全中记「直选」；组选3 开奖号码恰有两位相同且重号 / 单号都在所选池中；组选6 三位各不相同且都在所选号码中；
+  - 排列5 / 七星彩直选按位全中记一等奖（七星彩低奖级未建模）；
+  - 大乐透按官方九个奖级、双色球按六个奖级，复式与胆拖都用组合数算各奖级中奖注数；
+  - 快乐8 选一~选十按各自奖级（选十中十 / 选十中九 / … / 选十中零）计算，复式与胆拖同样逐奖级汇总；
+  - 浮动奖金不代算，`payout` 恒为 `0`，以官方公告为准。
 - `/history` 推荐卡的「一键投注」只提交主推单式（大乐透 5+2 / 双色球 6+1 / 快乐8 选十 10 码），
   复式与更多号码在工具栏「选号投注」里手动选。
 
@@ -1133,7 +1149,7 @@ Node 回退 [engine.mjs](../apps/api/src/recommend/engine.mjs) 与之对拍，�
 ### 3.12 结算规则
 
 - 赛果来自 `match_result`；缺失即 `pending`，不提前判负。
-- 彩票单：取 `placedAt` 之后第一场开奖判定（排列五 / 七星彩全中；大乐透九奖级；双色球六奖级；快乐8选十奖级），
+- 彩票单：取 `placedAt` 之后第一场开奖判定（排列3 直选 / 组选3 / 组选6；排列5 / 七星彩全中；大乐透九奖级；双色球六奖级；快乐8 选一~选十各奖级；复式与胆拖按组合数），
   浮动奖金不代算，`payout` 恒为 `0`。
 - 每注 2 元，奖金 = 命中组合的赔率连乘 × 2 × 倍数。
 - 让球胜平负按**下注时**的 `goalLine` 重算（2:1、让一球 → 1:1 → 让球平）。
@@ -1479,6 +1495,7 @@ NEXT_PUBLIC_API_BASE=https://ticai-api.vercel.app
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-15 | 彩票选号扩展玩法：新增排列3（直选 / 组选3 / 组选6）及开奖历史 tab；`POST /api/bets` 的 `numbers` 支持 `play` / `method` / `pick` / `dan`，大乐透 / 双色球 / 快乐8 支持胆拖，快乐8 支持选一~选十与复式；服务端按组合数判定各玩法奖级，响应 `lottery` 新增 `play` / `method` / `pick` / `playLabel` / `methodLabel` / `matchedDanMain` / `matchedDanExtra` |
 | 2026-12-15 | 开奖历史列表每页 30 → 100 期；修复 `issues` 查询串被通用 `textParam` 的 64 字符上限截断，导致 `/api/analysis/lottery/track`、`/api/analysis/lottery/hits` 只拿到前 10 个期号、走势页「命中位」只有最近 10 期有 T1/T3；两接口 `issues` 上限 60 → 200、查询串上限 4096 字符 |
 | 2026-11-11 | 接入福彩双色球 / 快乐8：`/api/history` 支持 `gameNo=ssq|kl8`；`/api/analysis/lottery` 新增 `kind=ssq|kl8`（红球 12+4、快乐8 选十 10 码），Python 与 Node 逐字段对拍；新增 `GET /api/analysis/lottery/hits` 与表 `lottery_recommendation_track` / `_stat`（迁移 `0014`/`0015`），记录大乐透 / 双色球 / 快乐8 的逐期推荐命中与奖级；`POST /api/bets` 的 `kind=lottery` 扩展到双色球、快乐8，推荐卡支持主推单式一键投注，我的投注合并卡可截图；爬虫新增福彩公告链路（`cwl.history:ssq|kl8`），首次回填 `npm run track:hits` |
 | 2026-11-02 | `/api/bets` 彩票单的 `lottery.draw.drawDate` 统一为 `YYYY-MM-DD`（原 Date 字符串 slice 会变成 `Sat Oct 31`）；读单改为一次批量取「涉及彩种、最早投注之后」的开奖再在内存找下一期，10 来张彩票单 ~9.5s → ~3s；前端按彩种 + 开奖批次合并展示，合并卡可整卡截图 |

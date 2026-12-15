@@ -11,6 +11,10 @@ import { type LotteryHistoryItem, type LotteryPrizeLevelItem } from '../domain/s
 export type { LotteryHistoryEntry, LotteryHistoryGameType, LotteryHistoryPageResult }
 
 const HISTORY_GAME_CONFIG: Record<LotteryHistoryGameType, { gameNo: string; label: string }> = {
+  pl3: {
+    gameNo: '35',
+    label: '排列三',
+  },
   pl5: {
     gameNo: '350133',
     label: '排列五',

@@ -36,6 +36,7 @@ import { type PredictionTrackItem, type PredictionTrackPositionStat, type Predic
 const EMPTY_PREDICTION: HistoryPredictionAnalysis = EMPTY_PREDICTION_ANALYSIS
 
 const historyTabs: Array<{ key: LotteryHistoryGameType; label: string; category: string }> = [
+  { key: 'pl3', label: '排列三', category: '体彩' },
   { key: 'pl5', label: '排列五', category: '体彩' },
   { key: 'qxc', label: '七星彩', category: '体彩' },
   { key: 'dlt', label: '大乐透', category: '体彩' },
@@ -79,7 +80,20 @@ type GameMeta = {
   methodNote: string
 }
 
-const GAME_META: Record<LotteryHistoryGameType, GameMeta> = {  pl5: {
+const GAME_META: Record<LotteryHistoryGameType, GameMeta> = {
+  pl3: {
+    label: '排列三',
+    family: 'positional',
+    positional: true,
+    mainCount: 3,
+    extraCount: 0,
+    specialLast: false,
+    unit: '位',
+    methodTitle: '按位频次 + 遗漏 + 马尔可夫',
+    methodTags: ['逐位 Top1/Top3', '马尔可夫阶数', '滚动回测', '数学走势'],
+    methodNote: '3 位数字分别统计近 12 / 60 期频次、遗漏与相邻转移，逐期归档命中并按位回看。',
+  },
+  pl5: {
     label: '排列五',
     family: 'positional',
     positional: true,
@@ -178,7 +192,7 @@ const initialState: HistoryState = {
 type PageDirection = 'next' | 'prev'
 type PagerAction = PageDirection | 'refresh'
 
-const GAME_KEYS: LotteryHistoryGameType[] = ['pl5', 'qxc', 'dlt', 'ssq', 'kl8']
+const GAME_KEYS: LotteryHistoryGameType[] = ['pl3', 'pl5', 'qxc', 'dlt', 'ssq', 'kl8']
 
 /** 支持 /history?game=ssq 直接打开某个彩种（分享链接、SEO 落地都能用） */
 function readGameFromLocation(): LotteryHistoryGameType | null {

@@ -132,32 +132,18 @@ export function LotteryBetGroup({
           if (!lottery) {
             return null
           }
-          const nested =
-            Array.isArray(lottery.numbers.main) &&
-            Array.isArray((lottery.numbers.main as number[][])[0])
           const drawn = lottery.draw
+          const playText = describePlayText(lottery)
           return (
             <li key={bet.id} className="lottery-group__ticket">
               <span className="lottery-group__index" aria-hidden="true">
                 {index + 1}
               </span>
               <div className="lottery-group__ticket-main">
-                {nested ? (
-                  <LotteryGroups
-                    groups={lottery.numbers.main as number[][]}
-                    matched={drawn ? lottery.matchedMain : undefined}
-                  />
-                ) : (
-                  <LotteryBalls
-                    main={lottery.numbers.main as number[]}
-                    extra={lottery.numbers.extra}
-                    matched={drawn ? lottery.matchedMain : undefined}
-                    matchedExtra={drawn ? lottery.matchedExtra : undefined}
-                    gameKey={lottery.gameKey}
-                  />
-                )}
+                <LotteryTicketNumbers lottery={lottery} />
               </div>
               <p className="lottery-group__ticket-meta">
+                {playText && <span>{playText}</span>}
                 <span>{formatDateTime(bet.placedAt)}</span>
                 <span>{bet.multiple} 倍</span>
                 <span>{bet.units} 注</span>
@@ -201,10 +187,7 @@ export function LotteryBetGroup({
 }
 
 function TicketResult({ bet, lottery }: { bet: Bet; lottery: LotteryBetInfo }) {
-  const nested =
-    Array.isArray(lottery.numbers.main) &&
-    Array.isArray((lottery.numbers.main as number[][])[0])
-  const hitText = lotteryHitText(lottery, nested)
+  const hitText = lotteryHitText(lottery)
   const tierText = lottery.tiers.map((item) => `${item.tier} ${item.units} 注`).join(' / ')
 
   if (bet.status === 'won') {
@@ -228,21 +211,200 @@ function TicketResult({ bet, lottery }: { bet: Bet; lottery: LotteryBetInfo }) {
   return <span>{hitText}</span>
 }
 
-/** 不同彩种的命中口径：位次 / 双色球红蓝 / 快乐8 选十 / 大乐透前后区 */
-function lotteryHitText(lottery: LotteryBetInfo, nested: boolean) {
+/** 不同彩种 / 玩法的命中口径：直选、组选、胆拖、选几 */
+function lotteryHitText(lottery: LotteryBetInfo) {
+  const play = lotteryPlay(lottery)
+  if (play === 'group3') {
+    return `重号命中 ${lottery.hits.main}/1 · 单号命中 ${lottery.hits.extra}/1`
+  }
+  if (play === 'group6') {
+    return `命中 ${lottery.hits.main}/3`
+  }
   if (lottery.positional) {
-    const mainCount = nested
-      ? (lottery.numbers.main as number[][]).length
-      : (lottery.numbers.main as number[]).length
+    const mainCount = Array.isArray(lottery.numbers.main)
+      ? lottery.numbers.main.length
+      : 0
     return `命中 ${lottery.hits.main}/${mainCount} 位`
   }
   if (lottery.gameKey === 'ssq') {
     return `红球命中 ${lottery.hits.main}/6 · 蓝球 ${lottery.hits.extra}/1`
   }
   if (lottery.gameKey === 'kl8') {
-    return `选十命中 ${lottery.hits.main}/10`
+    const selected = Array.isArray(lottery.numbers.main)
+      ? lottery.numbers.main.length + (lottery.numbers.dan?.main.length ?? 0)
+      : 0
+    return `${lottery.playLabel || '选十'}命中 ${lottery.hits.main} 个（共选 ${selected} 码）`
   }
-  return `前区 ${lottery.hits.main}/5 · 后区 ${lottery.hits.extra}/2`
+  return `前区命中 ${lottery.hits.main}/5 · 后区命中 ${lottery.hits.extra}/2`
+}
+
+function lotteryPlay(lottery: LotteryBetInfo) {
+  if (lottery.play) {
+    return lottery.play
+  }
+  if (lottery.positional) {
+    return 'direct'
+  }
+  if (lottery.gameKey === 'kl8') {
+    return 'select'
+  }
+  return 'normal'
+}
+
+function describePlayText(lottery: LotteryBetInfo) {
+  const play = lotteryPlay(lottery)
+  const playLabel =
+    lottery.playLabel ||
+    (play === 'group3'
+      ? '组选3'
+      : play === 'group6'
+        ? '组选6'
+        : play === 'direct'
+          ? '直选'
+          : play === 'select'
+            ? `选${lottery.pick ?? 10}`
+            : '')
+  const methodLabel = lottery.methodLabel || (lottery.method === 'dantuo' ? '胆拖' : '')
+  if (play === 'normal') {
+    return methodLabel
+  }
+  return [playLabel, methodLabel].filter(Boolean).join(' ')
+}
+
+function zoneLabels(lottery: LotteryBetInfo) {
+  if (lottery.gameKey === 'ssq') {
+    return { main: '红球', extra: '蓝球' }
+  }
+  if (lottery.gameKey === 'dlt') {
+    return { main: '前区', extra: '后区' }
+  }
+  return { main: '号码', extra: '' }
+}
+
+function LotteryTicketNumbers({ lottery }: { lottery: LotteryBetInfo }) {
+  const numbers = lottery.numbers
+  const play = lotteryPlay(lottery)
+  const method = lottery.method ?? 'normal'
+  const main = Array.isArray(numbers.main) ? numbers.main : []
+  const extra = Array.isArray(numbers.extra) ? numbers.extra : []
+  const danMain = numbers.dan?.main ?? []
+  const danExtra = numbers.dan?.extra ?? []
+  const nested = main.length > 0 && Array.isArray(main[0])
+  const drawn = Boolean(lottery.draw)
+  const matchedMain = drawn ? lottery.matchedMain : undefined
+  const matchedExtra = drawn ? lottery.matchedExtra : undefined
+  const matchedDanMain = drawn ? lottery.matchedDanMain : undefined
+  const matchedDanExtra = drawn ? lottery.matchedDanExtra : undefined
+  const labels = zoneLabels(lottery)
+
+  if (play === 'direct' && nested) {
+    return <LotteryGroups groups={main as number[][]} matched={matchedMain} />
+  }
+
+  if (play === 'group3') {
+    return (
+      <div className="lottery-bet__zones">
+        <LotteryZone label="重号" values={main as number[]} matched={matchedMain} />
+        <LotteryZone label="单号" values={extra} matched={matchedExtra} tone="back" />
+      </div>
+    )
+  }
+
+  if (method === 'dantuo') {
+    if (lottery.gameKey === 'kl8') {
+      return (
+        <div className="lottery-bet__zones">
+          <LotteryZone label="胆" values={danMain} matched={matchedDanMain} tone="dan" />
+          <LotteryZone
+            label="拖"
+            values={main as number[]}
+            matched={matchedMain}
+            tone="kl8"
+          />
+        </div>
+      )
+    }
+    return (
+      <div className="lottery-bet__zones">
+        {danMain.length > 0 ? (
+          <LotteryZone
+            label={`${labels.main}胆`}
+            values={danMain}
+            matched={matchedDanMain}
+            tone="dan"
+          />
+        ) : null}
+        <LotteryZone
+          label={danMain.length > 0 ? `${labels.main}拖` : labels.main}
+          values={main as number[]}
+          matched={matchedMain}
+          tone={lottery.gameKey === 'ssq' ? 'red' : 'main'}
+        />
+        {lottery.gameKey === 'ssq' ? (
+          <LotteryZone
+            label={labels.extra}
+            values={extra}
+            matched={matchedExtra}
+            tone="back"
+          />
+        ) : (
+          <>
+            {danExtra.length > 0 ? (
+              <LotteryZone
+                label={`${labels.extra}胆`}
+                values={danExtra}
+                matched={matchedDanExtra}
+                tone="dan"
+              />
+            ) : null}
+            <LotteryZone
+              label={danExtra.length > 0 ? `${labels.extra}拖` : labels.extra}
+              values={extra}
+              matched={matchedExtra}
+              tone="back"
+            />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <LotteryBalls
+      main={main as number[]}
+      extra={extra}
+      matched={matchedMain}
+      matchedExtra={matchedExtra}
+      gameKey={lottery.gameKey}
+    />
+  )
+}
+
+function LotteryZone({
+  label,
+  values,
+  matched,
+  tone = 'main',
+}: {
+  label: string
+  values: number[]
+  matched?: boolean[]
+  tone?: 'main' | 'back' | 'kl8' | 'dan' | 'red'
+}) {
+  const toneClass = tone === 'main' ? '' : ` is-${tone}`
+  return (
+    <p className="lottery-bet__zone">
+      <span className="lottery-bet__zone-label">{label}</span>
+      {values.map((value, index) => (
+        <span
+          key={`${label}-${index}-${value}`}
+          className={`lottery-bet__ball${toneClass}${matched?.[index] ? ' is-hit' : ''}`}
+        >
+          {pad2(value)}
+        </span>
+      ))}
+    </p>
+  )
 }
 
 function pad2(value: number) {

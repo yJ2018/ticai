@@ -5,12 +5,22 @@ import { request } from './httpClient'
 
 export type MarketPool = 'had' | 'hhad' | 'ttg' | 'crs' | 'hafu'
 
-export type LotteryGameKey = 'pl5' | 'qxc' | 'dlt' | 'ssq' | 'kl8'
+export type LotteryGameKey = 'pl3' | 'pl5' | 'qxc' | 'dlt' | 'ssq' | 'kl8'
+
+/** normal = 单式 / 复式（普通投注）；dantuo = 胆拖投注 */
+export type LotteryMethod = 'normal' | 'dantuo'
 
 export type LotteryNumbers = {
-  /** 位次型：number[][]（每位可多选）；大乐透：number[]（前区池） */
+  /** 直选：number[][]（每位可多选）；组选3：main 重号 / extra 单号；其余为号码池 */
   main: number[] | number[][]
   extra: number[]
+  /** direct / group3 / group6 / normal / select；旧数据没有时按彩种推断 */
+  play?: string
+  method?: LotteryMethod
+  /** 快乐8 选几（1–10） */
+  pick?: number
+  /** 胆拖：每注都带上的胆码 */
+  dan?: { main: number[]; extra: number[] }
 }
 
 export type CreateLotteryBetInput = {
@@ -27,6 +37,11 @@ export type LotteryBetInfo = {
   name: string
   positional: boolean
   mode: 'single' | 'multiple'
+  play: string
+  method: LotteryMethod
+  pick: number | null
+  playLabel: string
+  methodLabel: string
   numbers: LotteryNumbers
   tier: string | null
   tiers: Array<{ tier: string; units: number }>
@@ -34,6 +49,8 @@ export type LotteryBetInfo = {
   hits: { main: number; extra: number }
   matchedMain: boolean[]
   matchedExtra: boolean[]
+  matchedDanMain: boolean[]
+  matchedDanExtra: boolean[]
   draw: {
     issue: string
     drawDate: string

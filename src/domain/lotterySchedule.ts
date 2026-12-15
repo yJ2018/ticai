@@ -2,7 +2,7 @@
  * 彩票各彩种的开奖日与「下一期」估算。
  *
  * 只用于「我的投注」把待开奖的同类投注合并成一批：
- * - 排列5 / 快乐8：每日开奖；
+ * - 排列3 / 排列5 / 快乐8：每日开奖；
  * - 七星彩：周二 / 周五 / 周日；
  * - 大乐透：周一 / 周三 / 周六；
  * - 双色球：周二 / 周四 / 周日。
@@ -14,6 +14,7 @@
 
 const DRAW_WEEKDAYS: Record<string, readonly number[]> = {
   // ISO 星期：周一 1 … 周日 7
+  pl3: [1, 2, 3, 4, 5, 6, 7],
   pl5: [1, 2, 3, 4, 5, 6, 7],
   qxc: [2, 5, 7],
   dlt: [1, 3, 6],
@@ -25,6 +26,7 @@ const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const
 const CUTOFF_HOUR = 21
 
 const RULE_LABELS: Record<string, string> = {
+  pl3: '每日开奖',
   pl5: '每日开奖',
   qxc: '周二 / 周五 / 周日开奖',
   dlt: '周一 / 周三 / 周六开奖',

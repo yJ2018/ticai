@@ -17,6 +17,7 @@ type SkeletonMeta = {
 
 /** 骨架屏按彩种变形：位次彩种铺走势列，号码池彩种铺号码矩阵 */
 const SKELETON_META: Record<LotteryHistoryGameType, SkeletonMeta> = {
+  pl3: { positional: true, mainCount: 3, extraCount: 0, family: 'positional', axes: [] },
   pl5: { positional: true, mainCount: 5, extraCount: 0, family: 'positional', axes: [] },
   qxc: { positional: true, mainCount: 7, extraCount: 0, family: 'positional', axes: [] },
   dlt: { positional: false, mainCount: 5, extraCount: 2, family: 'dlt', axes: [FRONT_AXIS, BACK_AXIS] },
