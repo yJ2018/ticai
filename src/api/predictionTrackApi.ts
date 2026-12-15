@@ -5,7 +5,7 @@ import type { PredictionTrackResponse } from '../domain/predictionTrack'
 /**
  * 逐期参考归档：每期开奖前给出的参考 + 开奖后的逐位命中。
  *
- * 走势页只把当前这一页的 30 个期号带上来，避免一次拉全量；
+ * 走势页只把当前这一页的 100 个期号带上来，避免一次拉全量；
  * 全量命中率 / 偏差矩阵由服务端在归档时算好（summary），一起返回。
  */
 

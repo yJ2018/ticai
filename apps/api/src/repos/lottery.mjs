@@ -5,7 +5,7 @@ import { toHistoryEnvelope } from '../reshape.mjs'
 /**
  * 开奖历史：库 → 体彩分页信封。
  *
- * 分页仍用 offset：前端每页 30 条、最多翻到第 78 页，这个量级 offset 无感。
+ * 分页仍用 offset：前端每页 100 条、最多翻到第 79 页，这个量级 offset 无感。
  * 将来要"无限滚动"再换 keyset（issue_seq 游标）。
  *
  * 性能要点（远端 Prisma Postgres 的每次往返约 0.4–1s）：

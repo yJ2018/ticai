@@ -285,13 +285,16 @@ export function logRequest({ method, pathname, status, startedAt, requestId }) {
   )
 }
 
-/** 取字符串 query 参数：去控制字符、按字符截断，避免把任意内容透传给上游。 */
-export function textParam(url, name, fallback = '') {
+/**
+ * 取字符串 query 参数：去控制字符、按字符截断，避免把任意内容透传给上游。
+ * 默认 64 字符适合彩种 / 玩法这类短参数；逗号分隔的期号列表由调用方传更大的 maxLength。
+ */
+export function textParam(url, name, fallback = '', maxLength = 64) {
   const raw = url.searchParams.get(name)
   if (raw === null) {
     return fallback
   }
-  return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64)
+  return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLength)
 }
 
 /** 取整数 query 参数：非法直接 400，越界夹紧而不是报错。 */

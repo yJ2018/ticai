@@ -325,7 +325,7 @@ data: {"model":"deepseek-flash","finishReason":"stop","truncated":false,"usage":
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `game` | string | `pl5` | `pl5` / `pl3` / `qxc`，或体彩 `gameNo`；大乐透不是位次彩种，返回 `400` |
-| `issues` | string | 空 | 当前页的期号，逗号分隔（最多 60 个）。不传则返回最近 `limit` 期 |
+| `issues` | string | 空 | 当前页的期号，逗号分隔（最多 200 个；查询串上限 4096 字符）。不传则返回最近 `limit` 期 |
 | `limit` | int | `30` | 不传 `issues` 时返回的期数，1–120 |
 | `refresh` | string | 空 | `1` = 强制重算并覆盖归档（排障用，平时不要带） |
 
@@ -407,7 +407,7 @@ data: {"model":"deepseek-flash","finishReason":"stop","truncated":false,"usage":
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `game` | string | `dlt` | `dlt` / `ssq` / `kl8`；位次型彩种请用 `/api/analysis/lottery/track` |
-| `issues` | string | 空 | 指定期号，逗号分隔（最多 60 个）；不传则返回最近 `limit` 期 |
+| `issues` | string | 空 | 指定期号，逗号分隔（最多 200 个；查询串上限 4096 字符）；不传则返回最近 `limit` 期 |
 | `limit` | int | `30` | 不传 `issues` 时返回的期数，1–200 |
 | `refresh` | string | 空 | `1` = 强制重算并覆盖归档（排障用） |
 
@@ -1479,6 +1479,7 @@ NEXT_PUBLIC_API_BASE=https://ticai-api.vercel.app
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-15 | 开奖历史列表每页 30 → 100 期；修复 `issues` 查询串被通用 `textParam` 的 64 字符上限截断，导致 `/api/analysis/lottery/track`、`/api/analysis/lottery/hits` 只拿到前 10 个期号、走势页「命中位」只有最近 10 期有 T1/T3；两接口 `issues` 上限 60 → 200、查询串上限 4096 字符 |
 | 2026-11-11 | 接入福彩双色球 / 快乐8：`/api/history` 支持 `gameNo=ssq|kl8`；`/api/analysis/lottery` 新增 `kind=ssq|kl8`（红球 12+4、快乐8 选十 10 码），Python 与 Node 逐字段对拍；新增 `GET /api/analysis/lottery/hits` 与表 `lottery_recommendation_track` / `_stat`（迁移 `0014`/`0015`），记录大乐透 / 双色球 / 快乐8 的逐期推荐命中与奖级；`POST /api/bets` 的 `kind=lottery` 扩展到双色球、快乐8，推荐卡支持主推单式一键投注，我的投注合并卡可截图；爬虫新增福彩公告链路（`cwl.history:ssq|kl8`），首次回填 `npm run track:hits` |
 | 2026-11-02 | `/api/bets` 彩票单的 `lottery.draw.drawDate` 统一为 `YYYY-MM-DD`（原 Date 字符串 slice 会变成 `Sat Oct 31`）；读单改为一次批量取「涉及彩种、最早投注之后」的开奖再在内存找下一期，10 来张彩票单 ~9.5s → ~3s；前端按彩种 + 开奖批次合并展示，合并卡可整卡截图 |
 | 2026-11-02 | 新增 `GET /api/analysis/lottery/track`：逐期参考归档（walk-forward）+ 命中率 / 分位偏差 / 号码偏差 / 滚动命中，走势页据此显示顺位角标与逐期命中；新增表 `lottery_prediction_track` / `lottery_prediction_track_stat`（迁移 `0013`），爬虫开奖后增量补，首次执行 `npm run track:backfill` |

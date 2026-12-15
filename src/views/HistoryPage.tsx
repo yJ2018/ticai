@@ -225,7 +225,7 @@ export function HistoryPage() {
   const ssqRecommendation = ssqSnapshot.snapshot?.analysis ?? null
   const kl8Recommendation = kl8Snapshot.snapshot?.analysis ?? null
 
-  // 逐期归档：位次彩种按当前页的 30 个期号取参考与命中
+  // 逐期归档：位次彩种按当前页的 100 个期号取参考与命中
   const trackIssues = useMemo(() => state.items.map((item) => item.issue), [state.items])
   const trackState = usePredictionTrack(
     activeGame,

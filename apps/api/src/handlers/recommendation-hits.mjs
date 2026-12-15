@@ -24,7 +24,9 @@ import {
 
 const GAME_PATTERN = /^[0-9a-z]{2,8}$/i
 const ISSUE_PATTERN = /^\d{1,10}$/
-const MAX_ISSUES = 60
+const MAX_ISSUES = 200
+/** 与 /api/analysis/lottery/track 一致：100 个 5 位期号约 600 字符 */
+const ISSUES_PARAM_MAX_LENGTH = 4096
 
 export function createRecommendationHitHandlers(config) {
   const runQuery = (text, params) => query(config, text, params)
@@ -63,7 +65,7 @@ export function createRecommendationHitHandlers(config) {
     }
 
     const configKey = defaultConfigKey(kind)
-    const issues = parseIssues(textParam(ctx.url, 'issues', ''))
+    const issues = parseIssues(textParam(ctx.url, 'issues', '', ISSUES_PARAM_MAX_LENGTH))
     const limit = intParam(ctx.url, 'limit', 30, { min: 1, max: 200 })
     const forceRefresh = textParam(ctx.url, 'refresh', '') === '1'
 

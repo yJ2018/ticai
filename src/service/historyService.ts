@@ -38,6 +38,8 @@ const HISTORY_GAME_CONFIG: Record<LotteryHistoryGameType, { gameNo: string; labe
 const HISTORY_LEGACY_STORAGE_KEY = 'ticai:history-cache:v1'
 const HISTORY_CACHE_VERSION = 2
 const HISTORY_ARCHIVE_PAGE_SIZE = 100
+/** 开奖历史列表每页展示的期数（与归档页大小一致，翻页时最多只需补拉当前归档页） */
+const HISTORY_PAGE_SIZE = 100
 const HISTORY_INCREMENTAL_SYNC_INTERVAL_MS = 10 * 60 * 1000
 /** IndexedDB 内的条目上限：超出后按开奖期号裁剪最旧记录 */
 const HISTORY_MAX_STORED_ENTRIES = 20_000
@@ -51,7 +53,7 @@ export const historyService = {
   async getHistoryPage(
     gameType: LotteryHistoryGameType,
     pageNo = 1,
-    pageSize = 30,
+    pageSize = HISTORY_PAGE_SIZE,
   ): Promise<LotteryHistoryPageResult> {
     const requiredCount = pageNo * pageSize
     let cache = await loadCache(gameType)

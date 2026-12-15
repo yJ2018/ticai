@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { analyzeHistoryPrediction } from '../src/analysis/history-prediction.mjs'
+import { textParam } from '../src/lib.mjs'
 import {
   PREDICTION_BASELINE,
   buildPredictionTrack,
@@ -139,6 +140,17 @@ test('buildPredictionTrack: 历史不足 minTrainingSize 时按总期数自适�
   const twelve = makeEntries(12)
   const twelveTrack = buildPredictionTrack(twelve, { positionCount: 5 })
   assert.equal(twelveTrack.items.length, 1, '12 期时 minTraining 自适应到 11，只剩 1 期可回测')
+})
+
+test('textParam: 期号列表必须能超过通用的 64 字符上限（每页 100 期）', () => {
+  const issues = Array.from({ length: 100 }, (_, index) => String(26334 - index))
+  const joined = issues.join(',')
+  assert.ok(joined.length > 64)
+
+  const url = new URL(`https://example.com/api/analysis/lottery/track?game=pl5&issues=${joined}`)
+  assert.equal(textParam(url, 'issues', '', 4096), joined)
+  assert.equal(textParam(url, 'issues').length, 64)
+  assert.equal(textParam(url, 'issues', '', 4096).split(',').length, 100)
 })
 
 test('buildTrackStat: 命中率、偏差、窗口、号码矩阵口径自洽', () => {

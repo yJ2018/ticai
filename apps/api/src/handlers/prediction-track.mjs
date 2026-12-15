@@ -25,8 +25,10 @@ import {
 
 const GAME_PATTERN = /^[0-9a-z]{2,8}$/i
 const DEFAULT_MARKOV_ORDER = 2
-const MAX_ISSUES = 60
+const MAX_ISSUES = 200
 const ISSUE_PATTERN = /^\d{1,10}$/
+/** 100 个 5 位期号约 600 字符；必须高于通用 textParam 的 64 字符上限 */
+const ISSUES_PARAM_MAX_LENGTH = 4096
 
 export function createPredictionTrackHandlers(config) {
   const runQuery = (text, params) => query(config, text, params)
@@ -61,7 +63,7 @@ export function createPredictionTrackHandlers(config) {
     }
 
     const configKey = predictionConfigKey({ markovOrder: DEFAULT_MARKOV_ORDER })
-    const issues = parseIssues(textParam(ctx.url, 'issues', ''))
+    const issues = parseIssues(textParam(ctx.url, 'issues', '', ISSUES_PARAM_MAX_LENGTH))
     const limit = intParam(ctx.url, 'limit', 30, { min: 1, max: 120 })
     const forceRefresh = textParam(ctx.url, 'refresh', '') === '1'
 
