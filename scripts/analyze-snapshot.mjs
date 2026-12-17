@@ -20,7 +20,7 @@ import { closePool, query } from '../apps/api/src/db.mjs'
  *   node scripts/analyze-snapshot.mjs --status           # 只读巡检
  */
 
-const DEFAULT_GAMES = ['pl5', 'qxc', 'dlt', 'ssq', 'kl8']
+const DEFAULT_GAMES = ['pl3', 'pl5', 'qxc', 'dlt', 'ssq', 'kl8']
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 loadEnv(root)

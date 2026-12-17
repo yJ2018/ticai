@@ -1,6 +1,6 @@
 # ticai API 接口文档
 
-> 版本：2026-11-11 · Node 服务端在 `apps/api/`；分析类接口（推荐 / 开奖分析 / 天气 / AI）由
+> 版本：2026-12-17 · Node 服务端在 `apps/api/`；分析类接口（推荐 / 开奖分析 / 天气 / AI）由
 > `apps/analysis/`（Python + FastAPI）实现，Node 反向代理并保留同口径回退。
 > 实现细节见 [apps/api/README.md](../apps/api/README.md) 与 [apps/analysis/README.md](../apps/analysis/README.md)。
 
@@ -11,6 +11,7 @@
 | Base URL | 本地 `http://127.0.0.1:3001`；生产通过前端同源 `/api` 代理（`next.config.ts` rewrite → `ticai-service`），也可用 `NEXT_PUBLIC_API_BASE` 直连 |
 | 分析类接口 | 由 `ticai-analysis`（Python）计算，经 Node 代理；响应头 `x-analysis-via: python` 表示这一跳走了 Python，`x-analysis-source` 仍是快照来源 |
 | 认证 | 只读接口（赛事/开奖/赛果/详情/天气）**无需登录**；`/api/bets*`、`/api/auth/identities*`、`/api/auth/me`、`/api/auth/password`、`/api/auth/email` 需要 `Authorization: Bearer <token>`；AI 接口依赖服务端密钥与 IP 限流 |
+| 限流 | 公开只读数据接口（含经 Node 反代的分析接口）按 IP 默认 **240 次/分钟**（`READ_RATE_LIMIT_PER_MIN`，`0` 关闭；单实例内存口径），超限返回 429；`/api/health`、`/api/auth/*`、`/api/bets*` 不计入这层，AI / 验证码 / 登录有各自更严的限流 |
 | 跨域 | `CORS_ORIGINS` 白名单；留空表示只允许同源。允许的方法 `GET,POST,DELETE,OPTIONS`，允许 `authorization` 头 |
 | 编码 | 请求与响应均为 `application/json; charset=utf-8`（SSE 除外） |
 | 时间 | 所有时间戳为 ISO 8601 UTC；展示用北京时间由前端换算 |
@@ -67,7 +68,7 @@ data: {"model":"deepseek-flash","finishReason":"stop","truncated":false,"usage":
 | `404` | 接口不存在 / 彩种不存在 / 比赛未入库 / 越权访问他人投注 |
 | `405` | 方法不允许（响应带 `allow` 头） |
 | `413` | 请求体过大 |
-| `429` | 触发限流（AI 类接口、登录/注册、邮箱验证码） |
+| `429` | 触发限流（公开只读数据接口按 IP 240 次/分钟；AI / 登录 / 注册 / 邮箱验证码 / venue-weather / history/bulk 有各自更严的阈值） |
 | `500` | 未处理异常 |
 | `502` | 上游返回异常 |
 | `503` | 未配置数据库 / 未配置密钥 / 数据库不可用 |
@@ -270,6 +271,8 @@ data: {"model":"deepseek-flash","finishReason":"stop","truncated":false,"usage":
 | `triggered` | `true` 表示快照缺失、这次请求现场算了一次并落库 |
 
 **响应头**：`x-analysis-through-issue` / `-through-date` / `-draw-count` / `-computed-at` / `-stale` / `-source`，以及 `server-timing`。
+
+**位数与统计口径**：位置型彩种的 `positions` 跟随彩种位数（排列三 3、排列五 5、七星彩 7），`math_trend` 同样按实际位数输出；`statistics`（冷热 / 和值跨度 / 奇偶大小）基于该位数的有效开奖计算。`markov` 从高阶往低阶回退时要求模式历史支持度 ≥ 10（否则继续降阶，`effectiveOrder` 给出实际阶数），候选概率做拉普拉斯平滑（不会出现 0% / 100% 的确定性概率）。
 
 **缓存**：同一期快照不变 → `public, max-age=300, s-maxage=900, stale-while-revalidate=120`；落后于最新开奖时降到 `max-age=30, s-maxage=60`。
 
@@ -1495,6 +1498,8 @@ NEXT_PUBLIC_API_BASE=https://ticai-api.vercel.app
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-17 | 排列三 / 七星彩分析口径修复：`GET /api/analysis/lottery` 的 `positions` 与 `math_trend` 按彩种实际位数输出（排列三不再多出 2 个空位，七星彩不再截断到 5 位），`statistics` 按实际位数计算（排列三冷热 / 和值跨度 / 奇偶不再全为 0）；马尔可夫高阶模式支持度 < 10 逐级回退并做拉普拉斯平滑（消除 2 期样本给出 100% 概率的过度自信）；分析页支持 `?game=pl3|pl5|qxc` 切换彩种（原写死排列五） |
+| 2026-12-17 | 公开只读数据接口增加按 IP 的兜底限流（默认 240 次/分钟，`READ_RATE_LIMIT_PER_MIN`，`0` 关闭）：覆盖含分析代理在内的所有 GET/HEAD 数据接口，`/api/health`、`/api/auth/*`、`/api/bets*` 不计入；超限时才多返回 429，成功响应契约不变。本仓库新增 `npm run web:test`、`npm run typecheck` 与 `.github/workflows/ci.yml` |
 | 2026-12-15 | 彩票选号扩展玩法：新增排列3（直选 / 组选3 / 组选6）及开奖历史 tab；`POST /api/bets` 的 `numbers` 支持 `play` / `method` / `pick` / `dan`，大乐透 / 双色球 / 快乐8 支持胆拖，快乐8 支持选一~选十与复式；服务端按组合数判定各玩法奖级，响应 `lottery` 新增 `play` / `method` / `pick` / `playLabel` / `methodLabel` / `matchedDanMain` / `matchedDanExtra` |
 | 2026-12-15 | 开奖历史列表每页 30 → 100 期；修复 `issues` 查询串被通用 `textParam` 的 64 字符上限截断，导致 `/api/analysis/lottery/track`、`/api/analysis/lottery/hits` 只拿到前 10 个期号、走势页「命中位」只有最近 10 期有 T1/T3；两接口 `issues` 上限 60 → 200、查询串上限 4096 字符 |
 | 2026-11-11 | 接入福彩双色球 / 快乐8：`/api/history` 支持 `gameNo=ssq|kl8`；`/api/analysis/lottery` 新增 `kind=ssq|kl8`（红球 12+4、快乐8 选十 10 码），Python 与 Node 逐字段对拍；新增 `GET /api/analysis/lottery/hits` 与表 `lottery_recommendation_track` / `_stat`（迁移 `0014`/`0015`），记录大乐透 / 双色球 / 快乐8 的逐期推荐命中与奖级；`POST /api/bets` 的 `kind=lottery` 扩展到双色球、快乐8，推荐卡支持主推单式一键投注，我的投注合并卡可截图；爬虫新增福彩公告链路（`cwl.history:ssq|kl8`），首次回填 `npm run track:hits` |

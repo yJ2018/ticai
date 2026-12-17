@@ -28,7 +28,7 @@ from .prediction import analyze_history_prediction, analyze_math_trend_predictio
 from .ssq import analyze_ssq_recommendation
 
 # 算法版本写进快照 meta：事后能判断某条快照是哪一版代码算的
-ENGINE_DIGEST = "python-port-1"
+ENGINE_DIGEST = "python-port-2"
 ANALYSIS_ENGINE = {
     "version": ENGINE_VERSION,
     "digest": ENGINE_DIGEST,

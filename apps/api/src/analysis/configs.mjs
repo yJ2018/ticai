@@ -132,13 +132,13 @@ export function kl8ConfigKey() {
   return `window=${KL8_WINDOW}`
 }
 
-/** 参数 → 算法选项；positionCount 跟着彩种走（排列五 5、七星彩 7） */
+/** 参数 → 算法选项；positionCount 跟着彩种走（排列三 3、排列五 5、七星彩 7） */
 export function analysisOptions(kind, game, configKey) {
   if (kind === 'prediction') {
     return { ...parsePredictionConfigKey(configKey), positionCount: game.main_count ?? 5 }
   }
   if (kind === 'math_trend') {
-    return parseMathTrendConfigKey(configKey)
+    return { ...parseMathTrendConfigKey(configKey), positionCount: game.main_count ?? 5 }
   }
   return {}
 }

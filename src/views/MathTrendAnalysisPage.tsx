@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   EMPTY_MATH_TREND_ANALYSIS,
   type MathTrendPositionAnalysis,
   type MathTrendPredictionAnalysis,
 } from '../domain/analysisTypes'
+import { AnalysisGameTabs, useAnalysisGame } from '../features/analysis/AnalysisGameTabs'
 import { useAnalysisSnapshot } from '../features/analysis/useAnalysisSnapshot'
 import { AnalysisPageSkeleton, AnalysisSummarySkeleton } from '../components/AnalysisPageSkeleton'
 
@@ -18,8 +19,13 @@ import { AnalysisPageSkeleton, AnalysisSummarySkeleton } from '../components/Ana
 const EMPTY_ANALYSIS: MathTrendPredictionAnalysis = EMPTY_MATH_TREND_ANALYSIS
 
 export function MathTrendAnalysisPage() {
+  const [game, selectGame] = useAnalysisGame()
   const [activePosition, setActivePosition] = useState(0)
-  const { loading, error, snapshot, reload } = useAnalysisSnapshot('pl5', 'math_trend')
+  const { loading, error, snapshot, reload } = useAnalysisSnapshot(game, 'math_trend')
+
+  useEffect(() => {
+    setActivePosition(0)
+  }, [game])
 
   const analysis = snapshot?.analysis ?? EMPTY_ANALYSIS
   const sample = snapshot?.sample
@@ -37,9 +43,11 @@ export function MathTrendAnalysisPage() {
           <h2>只从分布与折线趋势推下一位</h2>
         </div>
         <p className="history-analysis-page__desc">
-          保留原有权重算法不动，这一页单独用大样本分布、折线外推、周期间隔和动量变化来给出下一期候选。
+          保留原有权重算法不动，这一页单独用大样本分布、折线外推、周期间隔和动量变化来给出下一期候选。彩票每期独立随机，回测命中率通常贴近随机基线（Top1 10% / Top3 30%），排序仅作历史统计参考。
         </p>
       </header>
+
+      <AnalysisGameTabs game={game} onChange={selectGame} />
 
       <div className="history-analysis-page__toolbar">
         <div className="history-analysis-page__summary">
@@ -314,7 +322,7 @@ function TrendMiniChart({ digits, predictedCenter }: { digits: number[]; predict
 }
 
 function getPositionLabel(position: number) {
-  return ['第一位', '第二位', '第三位', '第四位', '第五位'][position] ?? `第 ${position + 1} 位`
+  return ['第一位', '第二位', '第三位', '第四位', '第五位', '第六位', '第七位'][position] ?? `第 ${position + 1} 位`
 }
 
 function formatRate(value: number) {

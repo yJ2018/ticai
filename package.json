@@ -26,6 +26,8 @@
     "db:verify": "node scripts/db-migrate.mjs verify",
     "api:dev": "node apps/api/src/index.mjs",
     "api:test": "node --test apps/api/test",
+    "web:test": "node --import ./scripts/ts-test-register.mjs --test tests/web",
+    "typecheck": "tsc --noEmit",
     "analysis:dev": "node scripts/analysis-dev.mjs",
     "analysis:test": "node scripts/analysis-test.mjs",
     "analysis:fixtures": "node scripts/export-analysis-fixtures.mjs && node scripts/export-lottery-fixtures.mjs && node scripts/export-ai-fixtures.mjs",

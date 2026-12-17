@@ -1,8 +1,8 @@
 # @ticai/api
 
-独立服务端：零框架、零构建，只有 `pg` 一个运行时依赖。提供 33 个接口路径（35 个处理方法），
+独立服务端：零框架、零构建，只有 `pg` 一个运行时依赖。提供 36 个接口路径（38 个处理方法），
 其中赛事 / 开奖 / 赛果 / 详情 / 天气从数据库与上游读取，账号与投注读写数据库，AI 分析走 SSE，
-投注推荐在服务端算概率与方案。
+投注推荐在服务端算概率与方案。公开只读数据接口在入口统一按 IP 做兜底限流（默认 240 次/分钟）。
 
 ```
 爬虫 ──写──▶ PostgreSQL ──读──▶ 本服务 ──HTTP──▶ 前端（Vercel）
@@ -17,7 +17,7 @@ npm install                      # 首次，装 pg
 # 需要数据库的接口要配 DATABASE_URL（根 .env 或 apps/api/.env）
 node apps/api/src/index.mjs      # 或 npm run api:dev
 
-node --test apps/api/test        # 或 npm run api:test（105 个用例）
+node --test apps/api/test        # 或 npm run api:test（152 个用例）
 ```
 
 启动后会打印数据库、DeepSeek、聚合数据、邮件与微信各自的就绪状态。
@@ -52,6 +52,7 @@ node --test apps/api/test        # 或 npm run api:test（105 个用例）
 > 分析服务不可达时自动回退本目录的内联实现（`x-analysis-via` 不出现）；`/api/analysis/lottery`
 > 在 Python 返回 400/404（例如 Python 还没发布新 `kind`）时也会回退 Node 重算，避免版本错位把 400 抛给用户。
 > 两套实现接口形状完全一致，删除该环境变量即可回滚。`x-analysis-source` 仍保留原含义（快照来源：crawler / api / computed-on-read）。
+> Node 内联实现已**冻结为回退**：只修缺陷、不加新功能；分析行为变更先改 Python 并通过 `npm run analysis:test` 对拍（见 `docs/architecture.md` §18.3）。
 | `GET /api/horoscope` | 聚合数据 | 代理 + 10 min 缓存 |
 | `GET /api/weather` | 聚合数据 | 代理 + 10 min 缓存 |
 | `GET /api/ip` | 聚合数据 | 按连接 IP 查询 + 30 min 缓存 |
@@ -79,6 +80,8 @@ node --test apps/api/test        # 或 npm run api:test（105 个用例）
 | `API_PORT` / `API_HOST` | 3001 / 127.0.0.1 | 本地/VPS 监听地址 |
 | `CORS_ORIGINS` | 空 | 逗号分隔白名单；空 = 只允许同源 |
 | `TRUST_PROXY` | 1 | 前面有可信反代时读 `x-forwarded-for`；直连公网必须设 0 |
+| `READ_RATE_LIMIT_PER_MIN` | 240 | 公开只读数据接口每 IP 每分钟上限（含分析代理）；`0` = 关闭；单实例内存口径，`/api/health`、`/api/auth/*`、`/api/bets*` 不计入 |
+| `AI_RATE_LIMIT_PER_MIN` / `VENUE_RATE_LIMIT_PER_MIN` | 10 / 20 | AI 与场馆天气各自的每 IP 每分钟上限 |
 | `DEEPSEEK_*` / `JUHE_*` | — | AI 与聚合数据密钥 |
 | `RESEND_API_KEY` / `MAIL_FROM` | — | 邮箱验证码；缺省时验证码只写日志 |
 | `AUTH_SESSION_DAYS` / `AUTH_CODE_MINUTES` | 30 / 10 | 会话与验证码有效期 |
@@ -105,6 +108,7 @@ src/
   index.mjs          本地与 VPS 入口
   config.mjs         环境变量 → 配置对象
   lib.mjs            错误、响应、缓存、限流、上游 fetch
+  read-limit.mjs     公开只读接口的兜底限流路径判定（入口按 IP 调用 createRateLimiter）
   db.mjs             pg 连接池（延迟加载 / 空闲 30min / 启动预热；没装 pg 也能启动）
   reshape.mjs        数据库行 → 旧接口形状（纯函数，有单测）
   auth.mjs           密码 scrypt、验证码、会话 token
@@ -118,7 +122,7 @@ src/
   ai/                单场与串关提示词、比赛上下文装配
   repos/             读库 SQL（matches / lottery / results / bets）
   handlers/          按域拆的接口实现（sporttery / results / match-detail / ai / parlay / auth / wechat / bets / upstream / health）
-test/                12 个测试文件、88 个用例（node --test）
+test/                20 个测试文件、152 个用例（node --test）
 ```
 
 ## 远端库延迟

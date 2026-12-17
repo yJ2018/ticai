@@ -82,13 +82,41 @@ class LotteryParityTests(unittest.TestCase):
     def test_math_trend_payloads_match_node(self) -> None:
         for game_key, pack in self.fixture["games"].items():
             draws = pack["draws"]
+            position_count = pack["game"]["mainCount"] or 5
             for key, expected in pack["expected"].items():
                 kind, config_key = key.split(":", 1)
                 if kind != "math_trend":
                     continue
-                actual = analyze_math_trend_prediction(draws, {})
+                actual = analyze_math_trend_prediction(draws, {"positionCount": position_count})
                 with self.subTest(game=game_key, config=config_key):
                     assert_deep_equal(self, actual, expected, f"{game_key}.{config_key}")
+
+    def test_positional_games_use_their_own_position_count(self) -> None:
+        for game_key, expected_positions in (("pl3", 3), ("pl5", 5), ("qxc", 7)):
+            pack = self.fixture["games"][game_key]
+            options = {**parse_prediction_config_key("markov=2"), "positionCount": expected_positions}
+            prediction = analyze_history_prediction(pack["draws"], options)
+            with self.subTest(game=game_key, kind="prediction"):
+                self.assertEqual(len(prediction["positions"]), expected_positions)
+                self.assertGreater(len(prediction["statistics"]["hotCold"]["hotDigits"]), 0)
+                self.assertGreater(len(prediction["statistics"]["sumSpan"]["topSums"]), 0)
+                self.assertGreater(len(prediction["statistics"]["paritySize"]["oddEvenPatterns"]), 0)
+            math_trend = analyze_math_trend_prediction(pack["draws"], {"positionCount": expected_positions})
+            with self.subTest(game=game_key, kind="math_trend"):
+                self.assertEqual(len(math_trend["positions"]), expected_positions)
+                self.assertTrue(all(item["historySample"] > 0 for item in math_trend["positions"]))
+
+    def test_markov_avoids_tiny_support_overconfidence(self) -> None:
+        for game_key, pack in self.fixture["games"].items():
+            expected = pack["expected"].get("prediction:markov=5") or pack["expected"].get("prediction:markov=2")
+            if not expected:
+                continue
+            for position in expected["positions"]:
+                markov = position["markov"]
+                with self.subTest(game=game_key, position=position["position"]):
+                    self.assertGreaterEqual(markov["supportCount"], 10)
+                    self.assertLess(max(item["probability"] for item in markov["candidates"]), 1.0)
+                    self.assertTrue(all(item["probability"] > 0 for item in markov["candidates"]) if markov["supportCount"] > 0 else True)
 
     def test_dlt_payloads_match_node(self) -> None:
         for game_key, pack in self.fixture["games"].items():

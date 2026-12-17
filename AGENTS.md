@@ -8,7 +8,7 @@
    - `docs/architecture.svg`
    - `docs/architecture.png`
 2. 若本次改动涉及行为、数据流、接口或模块职责变化，手动补充 `docs/architecture.md` 的 Mermaid / 文字说明，不能只依赖自动文件清单图。
-3. 运行 `npm run build` 和 `npm run check:secrets`。
+3. 运行 `npm run build` 和 `npm run check:secrets`；涉及前端纯函数或 API 限流时顺带跑 `npm run web:test` / `npm run api:test`（GitHub Actions `ci.yml` 会跑 typecheck、三端单测与 build）。
 4. 提交后执行 `git push`；`pre-push` hook 会对 `main` 自动发布**前端与 API**（`npm run deploy`），两端都进 Vercel 生产环境。
 5. 用户说"部署"时，默认按 `npm run deploy` 处理：前端、API 都要发，不能只发一个。
 

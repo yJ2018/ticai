@@ -15,6 +15,8 @@ const MATH_TREND_WINDOW = 36;
 const MATH_VALIDATION_START = 120;
 const MATH_CANDIDATE_COUNT = 3;
 const MATH_RECENT_DIGIT_COUNT = 18;
+// 高阶马尔可夫模式至少要有这么多次历史观测才采用；否则逐级回退（与 Python 版一致）
+const MIN_MARKOV_SUPPORT = 10;
 export const DEFAULT_PREDICTION_SCORE_WEIGHTS = {
     recent: 0.34,
     long: 0.2,
@@ -25,8 +27,8 @@ export const DEFAULT_PREDICTION_SCORE_WEIGHTS = {
 export function analyzeHistoryPrediction(entries, options = {}) {
     const config = resolvePredictionConfig(options);
     const sortedEntries = sortChronological(entries);
-    const validDraws = getValidDraws(sortedEntries);
     const positionCount = Math.max(1, Math.floor(options.positionCount ?? POSITION_COUNT));
+    const validDraws = getValidDraws(sortedEntries, positionCount);
     const positions = Array.from({ length: positionCount }, (_, position) => analyzePosition(sortedEntries, position, config));
     const sampleSize = sortedEntries.length;
     return {
@@ -48,7 +50,8 @@ export function analyzeHistoryPrediction(entries, options = {}) {
 export function analyzeMathTrendPrediction(entries, options = {}) {
     const config = resolveMathTrendConfig(options);
     const sortedEntries = sortChronological(entries);
-    const positions = Array.from({ length: POSITION_COUNT }, (_, position) => analyzeMathTrendPosition(sortedEntries, position, config));
+    const positionCount = Math.max(1, Math.floor(options.positionCount ?? POSITION_COUNT));
+    const positions = Array.from({ length: positionCount }, (_, position) => analyzeMathTrendPosition(sortedEntries, position, config));
     const sampleSize = sortedEntries.length;
     return {
         sampleSize,
@@ -509,10 +512,10 @@ export function parseDigitValue(value) {
 function getMathTrainingDigits(historyDigits, config) {
     return historyDigits.slice(-Math.min(config.sampleWindow, historyDigits.length));
 }
-function getValidDraws(entries) {
+function getValidDraws(entries, positionCount = POSITION_COUNT) {
     return entries
         .map((entry) => entry.numbers.map((value) => parseDigitValue(value)).filter((value) => value !== null))
-        .filter((draw) => draw.length === POSITION_COUNT);
+        .filter((draw) => draw.length === positionCount);
 }
 function countDigits(values) {
     const counts = createZeroMap();
@@ -610,7 +613,7 @@ function buildMarkovSnapshot(historyDigits, order, candidateCount) {
         const sourcePattern = historyDigits.slice(-currentOrder);
         const counts = countTransitionMatches(historyDigits, sourcePattern);
         const supportCount = sumCounts(counts);
-        if (supportCount > 0) {
+        if (supportCount >= MIN_MARKOV_SUPPORT) {
             return {
                 effectiveOrder: currentOrder,
                 sourcePattern,
@@ -627,9 +630,11 @@ function buildMarkovSnapshot(historyDigits, order, candidateCount) {
     };
 }
 function buildMarkovCandidates(counts, supportCount) {
+    // 拉普拉斯平滑（每个数字先加 1）：避免小样本下给出 0% / 100% 的确定性概率
+    const denominator = supportCount + DIGITS.length;
     return DIGITS.map((digit) => ({
         digit,
-        probability: supportCount > 0 ? counts[digit] / supportCount : 0,
+        probability: supportCount > 0 ? (counts[digit] + 1) / denominator : 0,
         count: counts[digit],
     })).sort((left, right) => right.probability - left.probability || right.count - left.count || left.digit - right.digit);
 }

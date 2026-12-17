@@ -21,8 +21,8 @@ const runQuery = (text, params) => query(config, text, params)
 /** 每个彩种截断多少期：夹具要小，但要足够跑完回测（默认最小训练 30 期） */
 const PLAN = [
   { game: 'pl5', draws: 320, predictionOrders: [1, 2, 3, 5], mathTrend: true },
-  { game: 'pl3', draws: 260, predictionOrders: [2], mathTrend: false },
-  { game: 'qxc', draws: 200, predictionOrders: [2], mathTrend: false },
+  { game: 'pl3', draws: 260, predictionOrders: [2], mathTrend: true },
+  { game: 'qxc', draws: 200, predictionOrders: [2], mathTrend: true },
   { game: 'dlt', draws: 320, predictionOrders: [], mathTrend: false, pool: 'dlt' },
   { game: 'ssq', draws: 320, predictionOrders: [], mathTrend: false, pool: 'ssq' },
   { game: 'kl8', draws: 320, predictionOrders: [], mathTrend: false, pool: 'kl8' },

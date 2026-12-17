@@ -26,13 +26,13 @@
 | --- | --- |
 | 名称 / 版本 | `ticai` 0.0.0（私有） |
 | 形态 | Next.js（Vercel `ticai` 项目，静态 + Serverless 函数）+ Node API（Vercel `ticai-service`）+ Python 分析服务（Vercel `ticai-analysis`）；生产用同源 `/api` rewrite 代理 |
-| 前端规模 | 14 个页面（`src/views`）；`src` 下 115 个 TS/TSX 文件；`global.scss` + 7 个按域拆分样式 |
+| 前端规模 | 14 个页面（`src/views`）；`src` 下 128 个 TS/TSX 文件；`global.scss` + 5 个按域拆分样式 |
 | 服务端规模 | `apps/api`：17 个 handler 模块、36 个接口路径（38 个处理方法）；`apps/analysis`：40 个 Python 文件（推荐 + 开奖 + 双色球 / 快乐8 + AI）；`apps/crawler`：赛程/赛果/开奖/伤停/阵容/停售六条链路 |
 | 数据层 | PostgreSQL 28 张表 + 5 个视图：API 与分析服务以读为主（分析服务写 `lottery_analysis_snapshot`；API 仅在归档缺失时兜底写 `lottery_prediction_track*` / `lottery_recommendation_track*`，只读账号下会降级读旧归档），爬虫写业务表与逐期归档（`db/README.md`） |
 | 构建产物 | `.next`：客户端 JS ≈ 670 KB + 143 KB CSS（gzip 后约 185 + 24 KB）+ 一个 SSR Serverless 函数 |
 | 运行时 | 浏览器（ES2022+）+ Node ≥ 20（Next 服务端 / API 函数）+ Python 3.12（Vercel Python 运行时） |
 | 依赖 | 前端：React 19、Next.js 16、Zustand 5、html2canvas、Sass；Node 服务端仅 `pg`；Python：FastAPI + uvicorn + psycopg；爬虫零额外依赖（体彩 + ESPN 都是 `fetch`） |
-| 工程设施 | Git hooks（架构图、密钥扫描、自动部署）+ `node:test` 单测 201 个（API 138 + 爬虫 63）+ Python unittest 48 个（含与 Node 的对拍） |
+| 工程设施 | Git hooks（架构图、密钥扫描、自动部署）+ `node:test` 单测 244 个（API 152 + 爬虫 80 + 前端 12）+ Python unittest 50 个（含与 Node 的对拍）+ GitHub Actions CI（`ci.yml`：typecheck / 单测 / build / Python 对拍）；ESLint 未接入 |
 | tsconfig | `strict` **未开启**；开启 `noUnusedLocals`、`noUnusedParameters`、`erasableSyntaxOnly`、`verbatimModuleSyntax` |
 
 ### 功能地图
@@ -65,7 +65,7 @@
 | 构建 | Next.js 16（Turbopack），`next build`；不再有构建时预渲染 |
 | 路由 | Next App Router：`src/app/[[...slug]]/page.tsx` 是唯一入口，页面分发由 `src/router/manifest.ts` + `AppShell` 在客户端完成（Keep-Alive 需要） |
 | 状态 | Zustand 5（`matchStore` / `authStore`）+ 自定义 hook（`useBetSlip`） |
-| 样式 | `src/styles/global.scss`（BEM，5 552 行）+ `authBets / results / account / confirmDialog`、`features/matchDetail`、`features/betting/autoParlay` 按域拆分 |
+| 样式 | `src/styles/global.scss`（BEM，7 940 行）+ `authBets / results / account / confirmDialog / oddsDistribution` 按域拆分 |
 | 计算 | 全部在 Python 分析服务（`apps/analysis`）：开奖分析 / 走势 / 大乐透 / 双色球 / 快乐8 推演 / 投注推荐 / 场馆天气 / AI；前端只渲染快照，权重滑块也走服务端（`w=` 参数） |
 | 分析服务 | Python 3.12 + FastAPI 0.115 + uvicorn + psycopg（连接池）；`api/index.py` 暴露 ASGI，Vercel Python 运行时 |
 | 持久化 | IndexedDB（开奖历史）；localStorage（登录 token、AI 结果缓存、免责弹层偏好） |
@@ -111,6 +111,7 @@ npm run web:start           # 本地跑生产产物（:3000）
 | `DEEPSEEK_TIMEOUT_MS` | `60000` | 大模型上游超时 |
 | `AI_RATE_LIMIT_PER_MIN` | `10` | AI 接口单实例限流 |
 | `VENUE_RATE_LIMIT_PER_MIN` | `20` | `/api/venue-weather` 单实例限流 |
+| `READ_RATE_LIMIT_PER_MIN` | `240` | 公开只读数据接口每 IP 每分钟上限（含分析代理；单实例内存口径，`0` = 关闭）；`/api/health`、`/api/auth/*`、`/api/bets*` 不计入 |
 | `RESEND_API_KEY` / `MAIL_FROM` | — | 邮箱验证码；未配置时验证码只写服务端日志 |
 | `AUTH_SESSION_DAYS` / `AUTH_CODE_MINUTES` | `30` / `10` | 会话有效期 / 验证码有效期 |
 | `AUTH_ALLOW_INSECURE` | `0` | 认证接口默认只接受 HTTPS；本机/内网自动放行 |
@@ -180,7 +181,7 @@ flowchart TB
 
   subgraph L7["⑦ 独立 Node API apps/api（只读库 + 反向代理）"]
     direction LR
-    B1["app.mjs 28 个路由 · CORS · 错误信封"]
+    B1["app.mjs 36 个接口路径 · CORS · 错误信封 · 只读限流"]
     B2["handlers：sporttery / results / match-detail / ai / parlay"]
     B3["handlers：auth / wechat / bets / upstream / health"]
     B4["handlers：lottery-analysis（分析快照只读）"]
@@ -205,7 +206,7 @@ flowchart TB
     C3["normalize / http / bet-window / daily-schedule"]
     C4["daemon：双车道队列 + 任务超时 + 销售时段闸门 + 每日开奖（21:45 / 22:10）"]
     C5["history 写完开奖 → 重算分析快照"]
-    DB[("PostgreSQL 24 表 + 3 视图")]
+    DB[("PostgreSQL 28 表 + 5 视图")]
   end
 
   subgraph L9["⑩ 外部数据源"]
@@ -292,7 +293,7 @@ D:\ticai
 │  │  ├─ app/ai/               # 单场与串关提示词 + 上下文装配（逐字节对齐 Node）
 │  │  ├─ app/llm.py / venue.py # DeepSeek（非流式 + SSE）/ 比赛地天气
 │  │  ├─ app/routes/           # recommend / lottery / weather / ai
-│  │  └─ tests/                # 48 个用例：数学、风控、对拍、提示词、路径还原
+│  │  └─ tests/                # 50 个用例：数学、风控、对拍、提示词、路径还原
 │  └─ crawler/                 # ★ 本地爬虫：只写库
 │     ├─ src/tasks/matches.mjs # 赛程 + 赔率快照 + 自动下架
 │     ├─ src/tasks/results.mjs # 赛果开奖：比分 + 五个玩法结果 + 固化 TTG 收盘赔率
@@ -661,7 +662,7 @@ flowchart LR
 | `through_issue` / `through_issue_seq` / `through_draw_date` | **基于哪一期、哪一天**（最新一期开奖） |
 | `from_issue` / `from_draw_date` / `draw_count` | 样本起点与真正吃进去的期数（数学走势 240、大乐透 / 双色球 / 快乐8 300） |
 | `payload` | 与前端渲染同构（类型见 `src/domain/analysisTypes.ts`），前端可直接渲染 |
-| `meta` | 引擎版本 + 指纹（Python 版写 `python <版本>` / `python-port-1`）+ 选项 |
+| `meta` | 引擎版本 + 指纹（Python 版写 `python <版本>` / `python-port-2`）+ 选项 |
 | `source` / `crawl_run_id` / `duration_ms` / `computed_at` | 谁触发的（crawler / cli / api）、哪一轮抓取、算了多久 |
 
 唯一键 `(game_no, kind, config_key, through_issue)`：同一期重复触发是 upsert，不会堆垃圾；
@@ -1380,7 +1381,7 @@ flowchart LR
 - 入口 `api/index.py` 只暴露 ASGI；`app/main.py` 挂 `RewritePathMiddleware` 还原 Vercel rewrite 丢掉的原始路径。
 - 部署：`npm run deploy:analysis`（`apps/analysis/vercel.json`：函数 1024 MB / 60s，rewrite `?__path=/$1`）；
   环境变量 `DATABASE_URL` / `DATABASE_SSL` / `DEEPSEEK_API_KEY`，**必须关闭 Deployment Protection**，否则 Node 代理 401。
-- 对拍与测试：`npm run analysis:fixtures` 导出夹具，`npm run analysis:test` 跑 48 个用例
+- 对拍与测试：`npm run analysis:fixtures` 导出夹具，`npm run analysis:test` 跑 50 个用例
   （开奖分析全量逐字段 0 差异、推荐最大概率差 5e-4、AI 提示词逐字节一致）。
 - 回滚：删掉 Node 项目的 `ANALYSIS_API_BASE` 并重新发布 API，即回 Node 内联实现。
 
@@ -1450,7 +1451,7 @@ flowchart LR
 
 | # | 问题 | 位置 | 影响 |
 | --- | --- | --- | --- |
-| 1 | 只读接口无鉴权 | `apps/api/src/app.mjs` | 赛事 / 开奖 / 赛果可被任意调用；AI 接口有 IP 限流，其余没有 |
+| 1 | 只读接口无鉴权（仅有 IP 兜底限流） | `apps/api/src/app.mjs` · `read-limit.mjs` | 赛事 / 开奖 / 赛果仍可被任意调用，已加每 IP 240 次/分钟内存限流（多实例各自计数、可调可关闭）；真正的鉴权 / 网关仍待补 |
 | 2 | 跨境数据库往返 | `apps/api/src/db.mjs` | 单次写 100–300ms，批量抓取变慢（`matches` 一轮 ~14s）；Neon 免费档连接数按池化端点计，别把 `DATABASE_POOL_MAX` 开大 |
 | 3 | 爬虫依赖本机长驻 | `apps/crawler/src/daemon.mjs` | 机器关机/休眠就没有新数据；已加电源设置（插电不睡）、本机看门狗（每 10 分钟拉起 + 弹窗告警）与 GitHub Actions 外部巡检告警，但彻底解决仍需搬到常开主机 |
 
@@ -1459,12 +1460,12 @@ flowchart LR
 | # | 问题 | 位置 | 影响 |
 | --- | --- | --- | --- |
 | 4 | 分析页仍巨型 | `HistoryAnalysisPage` 723 行、`MathTrendAnalysisPage` 444 行 | 与已拆分的 `HomePage` 风格不一致，复用困难 |
-| 5 | 全局样式仍集中 | `global.scss` 6 423 行（另有 6 个按域拆分的 SCSS） | 无作用域隔离，删除困难 |
+| 5 | 全局样式仍集中 | `global.scss` 7 940 行（另有 5 个按域拆分的 SCSS） | 无作用域隔离，删除困难 |
 | 6 | 单 chunk 668 KB，无路由懒加载 | 构建产物 | 首屏体积偏大（gzip 后 185 KB）；Next 侧也只有一个 catch-all，代码分割收益有限 |
 | 7 | 类型宽松 | 领域类型含 `[key: string]: unknown`；`strict` 未开 | 接口字段漂移无法在编译期发现 |
 | 8 | 截图以 base64 常驻 state | `HomePage.tsx` | 多次截图累积数 MB 内存 |
 | 9 | 缓存无 TTL 过期 | `historyService.ts` | 老数据长期保留（裁剪只按数量） |
-| 10 | 无 ESLint / Prettier / CI | 全仓 | `node:test` 201 个 + Python unittest 48 个，但没有 lint 与流水线 |
+| 10 | 无 ESLint / Prettier | 全仓 | 已有最小 CI（`.github/workflows/ci.yml`：typecheck、244 个 Node 用例、50 个 Python 用例、`next build`），但 lint 与格式化未接入 |
 | 11 | 只预取了两页 | `src/server/prefetch.ts` | `/` 与 `/results` 已 SSR；`/history` 与两个分析页仍靠客户端拉取，禁用 JS 看不到数据 |
 | 12 | 同源 rewrite 依赖 `ticai-service` | `next.config.ts` | API 项目改名或迁移时前端要同步改 rewrite（不需重新打包） |
 
@@ -2121,3 +2122,65 @@ Prisma Postgres 免费档（2 GB 存储 + 20 万次操作/月，一次查询算�
 当前的 `rankNextDigits` 评分（近 12 / 60 期频次 + 遗漏 + 一阶/二阶转移）保持不变。
 页面展示的 Top1/Top3 命中率与逐期命中位仍然来自全量真实回测，不是手工写死的数值。
 回测脚本保留为 [scripts/eval-hit-rate-feedback.mjs](../scripts/eval-hit-rate-feedback.mjs)，后续换反馈设计可先复跑再决定。
+
+---
+
+## 18. 2026-12-17 加固：只读接口兜底限流、最小 CI、前端纯函数单测
+
+### 18.1 只读接口 IP 限流
+
+- 公开只读数据接口（`GET/HEAD`，含经 Node 反代到 Python 的分析接口）在 `createApp()` 入口统一按 IP 做内存滑动窗口限流：默认 **240 次/分钟**，`READ_RATE_LIMIT_PER_MIN` 可调、`0` 关闭；超限返回 429 统一错误信封。
+- 路径判定在 `apps/api/src/read-limit.mjs`；限流器复用 `lib.mjs` 的 `createRateLimiter`。`/api/health` 供探活、`/api/auth/*` 与 `/api/bets*` 各有专用限流或登录要求，不重复计数。
+- 单实例内存口径（serverless 多实例各自计数），用于降低跨境库往返与上游配额被脚本打满的风险，不替代鉴权或网关门禁。
+- 新增 `apps/api/test/read-limit.test.mjs`：覆盖路径判定、超限 429、关闭开关与反代 IP 提取。
+
+### 18.2 最小 CI 与前端测试
+
+- 新增 `.github/workflows/ci.yml`：Node 20 依次跑 `typecheck` → `api:test` → `crawl:test` → `web:test` → `build`；Python 3.12 安装 `requirements.txt` 后跑 `unittest`（含与 Node 的对拍）。不依赖 secrets，也不触发部署。
+- 前端新增 `npm run web:test`：通过 `scripts/ts-loader.mjs`（已装的 typescript `transpileModule`）直接加载 `.ts` 源文件，测试 `betSlipMath.ts` 的过关 / 注数 / 封顶 / 税额 / 排序纯函数，以及 `historyDb.ts` 在 IndexedDB 不可用时的静默降级。
+- 测试基线：`node:test` 244 个（API 152 + 爬虫 80 + 前端 12）+ Python 50 个。
+
+### 18.3 Node 内联分析实现策略（冻结回退）
+
+- 分析算法唯一事实来源是 `apps/analysis`（Python）；`apps/api` 里的 `recommend/`、`analysis/`、`ai/`、`venue.mjs` 内联实现**冻结为回退**：只修缺陷、不加新功能。
+- 任何分析行为变更先改 Python 并通过 `npm run analysis:fixtures` + `npm run analysis:test` 对拍；仅在 `ANALYSIS_API_BASE` 未配置或分析服务不可达时 Node 才启用回退。
+- 观察期结束后再评估删除 Node 回退实现（届时同步移除 `proxy.mjs` 的 400/404 回退分支与相关测试）。
+
+### 18.4 文档校准
+
+- 修正 `README.md`、`docs/architecture.md`、`apps/api/README.md`、`db/README.md` 里过期的数字与描述：预取页面（首页 + `/results`）、`global.scss` 行数、`src` TS/TSX 文件数、`src/styles` 拆分文件数、测试用例数、接口路径数、PostgreSQL 版本、Neon 计费说明与架构图里的表/视图数。
+
+---
+
+## 19. 2026-12-17 排查：排列三预测“不准”的根因与口径修复
+
+### 19.1 结论先行：命中率贴着随机基线是数学事实
+
+以线上排列三 7781 期 walk-forward 记录为例（`/api/analysis/lottery/track`）：
+
+| 指标 | 实测 | 随机基线 |
+| --- | --- | --- |
+| 逐位 Top1 | 10.12% | 10% |
+| 逐位 Top3 | 29.94% | 30% |
+| 6 组组合精确命中 | 0.107% | 0.1% |
+| 平均命中位数（每组组合） | 0.302 | 0.30 |
+
+在本地全量 7811 期开奖上对照了 5 套权重（默认、去遗漏、遗漏压到 5%、仅长期频次、等权）与 1–5 阶马尔可夫回测，Top1 / Top3 全部落在 9.9%–10.3% / 29.9%–30.3% 区间。排列三每期独立均匀开出 3 位 0–9，历史序列不含可预测下一期的信息——**不存在能把命中率显著做高的算法**，这不是实现写错了，后续也不应该再以“提高命中率”为目标调参。默认打分里 `omission`（遗漏补偿）权重 22% 且 20 期封顶，会把“最近 12 期没出现、遗漏 20+ 期”的数字推到第一位（当前快照三位 Top1 全部是近 12 期 0 次的冷号），这属于赌徒谬误式的启发式，观感上最容易觉得“离谱”，但回测显示命中率同样是随机水平。
+
+### 19.2 真正查出的实现缺陷
+
+| # | 缺陷 | 表现 | 修复 |
+| --- | --- | --- | --- |
+| 1 | `get_valid_draws` 写死要求 5 位（Python `POSITION_COUNT = 5` / Node `POSITION_COUNT`） | 排列三 3 位、七星彩 7 位的有效开奖全被过滤掉 → 快照 `statistics` 的冷热 / 和值跨度 / 奇偶大小全为 0 | 按彩种 `main_count` 传 `position_count` 过滤 |
+| 2 | `analyze_math_trend_prediction` 固定循环 5 位，`analysis_options` 也没传位置数 | 排列三 `math_trend` 返回 5 个位置，后 2 位 `historySample=0`、`picks=[0,1,2]`；七星彩被截断成 5 位 | Python / Node 同步按 `options.positionCount` 输出；`configs` 的 `math_trend` 选项带上 `positionCount` |
+| 3 | 马尔可夫从高阶往低阶回退只看 `support > 0` 且不做平滑 | 排列三 4/5 阶当前模式只有 2 次历史观测，却输出 50%/100% 概率的“高置信”候选；3 阶仅 6–10 次观测 | 新增 `MIN_MARKOV_SUPPORT = 10`（支持度不足继续降阶，`effectiveOrder` 如实反映）；候选概率做拉普拉斯平滑 `(count+1)/(support+10)` |
+| 4 | `/history-analysis` 与 `/math-trend-analysis` 写死 `pl5` | 用户以为在看排列三分析，实际展示的全部是排列五数据，且页面不标明彩种 | 新增 `AnalysisGameTabs` / `useAnalysisGame`，两页支持切换排列三 / 排列五 / 七星彩与 `?game=` 深链（默认排列五）；自定义权重重算也跟随当前彩种 |
+| 5 | `scripts/analyze-snapshot.mjs` 默认彩种列表漏掉 `pl3` | `npm run analyze:snapshot -- --force` 不会重算排列三快照 | `DEFAULT_GAMES` 补 `pl3` |
+
+对拍夹具（`apps/analysis/tests/fixtures/lottery-parity.json`）同步重算，并补上排列三 / 七星彩的 `math_trend` 期望；新增 Python 与 Node 回归用例覆盖“按实际位数输出 / 统计非空 / 高阶马尔可夫回退 + 平滑”。Python `ENGINE_DIGEST` 升为 `python-port-2` 以便区分新旧快照。
+
+### 19.3 上线后需要做的事
+
+- 部署 API / Python 分析服务后，当前这一期（`26336`）的旧快照仍是缺陷数据；执行一次
+  `npm run analyze:snapshot -- --force --game=pl3,pl5,qxc`（或等下一期开奖由爬虫自动生成新快照）让旧快照被修正值覆盖。
+- 前端构建后两个分析页默认仍是排列五，可用顶部彩种 tab 或 `/history-analysis?game=pl3`、`/math-trend-analysis?game=pl3` 直接打开排列三。

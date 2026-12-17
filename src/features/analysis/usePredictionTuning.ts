@@ -34,7 +34,7 @@ export function usePredictionTuning({
   enabled: boolean
   order: number
   weights: PredictionScoreWeights
-  game?: 'pl5' | 'qxc'
+  game?: 'pl3' | 'pl5' | 'qxc'
 }) {
   const [state, setState] = useState<TuningState>(INITIAL)
   const weightKey = predictionWeightsToPercent(weights).join('-')

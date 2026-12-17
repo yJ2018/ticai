@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { HttpError, logRequest, sendError, sendJson } from './lib.mjs'
+import { HttpError, clientIpFor, createRateLimiter, logRequest, sendError, sendJson } from './lib.mjs'
 import { createAiHandlers } from './handlers/ai.mjs'
 import { createAnalysisHandler } from './handlers/analysis.mjs'
 import { createAuthHandlers } from './handlers/auth.mjs'
@@ -19,6 +19,9 @@ import { createSportteryHandlers } from './handlers/sporttery.mjs'
 import { createUpstreamHandlers } from './handlers/upstream.mjs'
 import { createWechatHandlers } from './handlers/wechat.mjs'
 import { isAnalysisPath, proxyAnalysis } from './proxy.mjs'
+import { shouldRateLimitRead } from './read-limit.mjs'
+
+const TRUST_PROXY = process.env.TRUST_PROXY !== '0'
 
 /**
  * 应用装配：返回一个与框架无关的 `(req, res)` 处理器。
@@ -90,6 +93,8 @@ export function createApp(config) {
   const auth = createAuthHandlers(config)
   const bets = createBetHandlers(config)
   const wechat = createWechatHandlers(config)
+  // 公开只读接口按 IP 兜底限流（AI / 登录 / 验证码另有更严的专用限流）
+  const readRateLimiter = createRateLimiter({ limit: config.rateLimit.readPerMinute })
 
   const routes = [
     ['/api/matches', ['GET'], sporttery.matches],
@@ -214,6 +219,9 @@ export function createApp(config) {
     const ctx = { req, res, url, params, requestId, corsHeaders: () => corsHeaders }
 
     try {
+      if (shouldRateLimitRead(method, pathname)) {
+        readRateLimiter(clientIpFor(req, { trustProxy: TRUST_PROXY }))
+      }
       // 分析类接口：配置了 ANALYSIS_API_BASE 就转发给 Python 分析服务，
       // 不可达时回退到本进程的内联实现（迁移期两个实现并存，接口形状一致）
       if (isAnalysisPath(pathname) && (await proxyAnalysis(ctx, config))) {

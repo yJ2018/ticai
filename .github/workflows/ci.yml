@@ -1,0 +1,50 @@
+name: ci
+
+# 最小 CI：类型检查 + Node 单测（API / 爬虫 / 前端纯函数）+ 生产构建 + Python 单测与对拍。
+# 不需要任何 secrets，也不跑部署（部署仍由 pre-push hook 触发）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: API 单测
+        run: npm run api:test
+      - name: 爬虫单测
+        run: npm run crawl:test
+      - name: 前端纯函数单测
+        run: npm run web:test
+      - name: 生产构建
+        run: npm run build
+
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/analysis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: apps/analysis/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Python 单测与对拍
+        run: python -m unittest discover -s tests -t . -v

@@ -141,7 +141,7 @@ def analysis_options(kind: str, game: dict, config_key: str) -> dict:
     if kind == "prediction":
         return {**parse_prediction_config_key(config_key), "positionCount": game.get("main_count") or 5}
     if kind == "math_trend":
-        return parse_math_trend_config_key(config_key)
+        return {**parse_math_trend_config_key(config_key), "positionCount": game.get("main_count") or 5}
     return {}
 
 

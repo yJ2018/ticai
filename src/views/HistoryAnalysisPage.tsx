@@ -9,6 +9,7 @@ import {
   type PredictionPositionAnalysis,
   type PredictionScoreWeights,
 } from '../domain/analysisTypes'
+import { AnalysisGameTabs, useAnalysisGame } from '../features/analysis/AnalysisGameTabs'
 import { useAnalysisSnapshot } from '../features/analysis/useAnalysisSnapshot'
 import { usePredictionTuning } from '../features/analysis/usePredictionTuning'
 import { MarkovOrderSelect } from '../components/MarkovOrderSelect'
@@ -39,22 +40,28 @@ const SCORE_WEIGHT_FIELDS: Array<{
 ]
 
 export function HistoryAnalysisPage() {
+  const [game, selectGame] = useAnalysisGame()
   const [scoreWeights, setScoreWeights] = useState<PredictionScoreWeights>(DEFAULT_PREDICTION_SCORE_WEIGHTS)
   const [markovOrder, setMarkovOrder] = useState(2)
   const [activePosition, setActivePosition] = useState(0)
+
+  useEffect(() => {
+    setActivePosition(0)
+  }, [game])
 
   const debouncedScoreWeights = useDebouncedValue(scoreWeights, 160)
   const isCustomWeights = !areScoreWeightsEqual(debouncedScoreWeights, DEFAULT_PREDICTION_SCORE_WEIGHTS)
 
   // 马尔可夫阶数 1–5 都在开奖时预算好了，换档只是换一个快照
   const { loading: snapshotLoading, error: snapshotError, snapshot, reload } = useAnalysisSnapshot(
-    'pl5',
+    game,
     'prediction',
     markovOrder,
   )
 
   const tuning = usePredictionTuning({
     enabled: isCustomWeights,
+    game,
     order: markovOrder,
     weights: debouncedScoreWeights,
   })
@@ -82,9 +89,11 @@ export function HistoryAnalysisPage() {
           <h2>全量历史数据怎么得出预测</h2>
         </div>
         <p className="history-analysis-page__desc">
-          这页不只显示结果，而是展开每一位号码的评分依据、最近样本和滚动回测结果。
+          这页不只显示结果，而是展开每一位号码的评分依据、最近样本和滚动回测结果。彩票每期独立随机，回测命中率通常贴近随机基线（Top1 10% / Top3 30%），排序仅作历史统计参考。
         </p>
       </header>
+
+      <AnalysisGameTabs game={game} onChange={selectGame} />
 
       <div className="history-analysis-page__toolbar">
         <div className="history-analysis-page__summary">
@@ -386,7 +395,7 @@ export function HistoryAnalysisPage() {
           <section className="analysis-method">
             <h3>分析流程</h3>
             <ol className="analysis-method__list">
-              <li>先按期号升序整理本地缓存历史，保证每一位都按真实开奖时间线计算。</li>
+              <li>先按期号升序整理历史开奖，保证每一位都按真实开奖时间线计算。</li>
               <li>对 0-9 每个数字分别统计近期出现次数、长期出现次数、当前遗漏期数。</li>
               <li>基于最近 1 期和最近 2 期的数字组合，统计历史上下一期最常接出的数字。</li>
               <li>按当前滑块权重计算综合得分，取每位分数最高的前 3 个数字作为参考。</li>
@@ -515,7 +524,7 @@ export function HistoryAnalysisPage() {
 }
 
 function getPositionLabel(position: number) {
-  return ['第一位', '第二位', '第三位', '第四位', '第五位'][position] ?? `第 ${position + 1} 位`
+  return ['第一位', '第二位', '第三位', '第四位', '第五位', '第六位', '第七位'][position] ?? `第 ${position + 1} 位`
 }
 
 function formatRate(value: number) {

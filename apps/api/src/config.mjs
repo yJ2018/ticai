@@ -97,6 +97,8 @@ export function createConfig() {
     rateLimit: {
       aiPerMinute: envInt('AI_RATE_LIMIT_PER_MIN', 10),
       venuePerMinute: envInt('VENUE_RATE_LIMIT_PER_MIN', 20),
+      // 公开只读数据接口每 IP 每分钟上限（0 = 关闭）；默认值给滑块拖动等交互留足余量
+      readPerMinute: envNonNegativeInt('READ_RATE_LIMIT_PER_MIN', 240),
     },
     mail: {
       resendApiKey: process.env.RESEND_API_KEY ?? '',

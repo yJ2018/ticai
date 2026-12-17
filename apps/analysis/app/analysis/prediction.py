@@ -30,6 +30,9 @@ MATH_TREND_WINDOW = 36
 MATH_VALIDATION_START = 120
 MATH_CANDIDATE_COUNT = 3
 MATH_RECENT_DIGIT_COUNT = 18
+# 高阶马尔可夫模式至少要有这么多次历史观测才采用；否则逐级回退。
+# 7760 期时 3 阶模式平均只有 ~8 次观测，不设门槛会把 1~2 次偶然出现当成 50%~100% 概率。
+MIN_MARKOV_SUPPORT = 10
 
 DEFAULT_PREDICTION_SCORE_WEIGHTS = {
     "recent": 0.34,
@@ -331,7 +334,7 @@ def _markov_from_stream(stream: _DigitStream, order: int, candidate_count: int) 
         source_pattern = stream.values[-current_order:]
         counts = stream.transition_counts(source_pattern)
         support_count = sum_counts(counts)
-        if support_count > 0:
+        if support_count >= MIN_MARKOV_SUPPORT:
             return {
                 "effectiveOrder": current_order,
                 "sourcePattern": source_pattern,
@@ -348,10 +351,12 @@ def _markov_from_stream(stream: _DigitStream, order: int, candidate_count: int) 
 
 
 def build_markov_candidates(counts: list[int], support_count: int) -> list[dict]:
+    # 拉普拉斯平滑（每个数字先加 1）：避免小样本下给出 0% / 100% 的确定性概率
+    denominator = support_count + len(DIGITS)
     candidates = [
         {
             "digit": digit,
-            "probability": (counts[digit] / support_count) if support_count > 0 else 0.0,
+            "probability": ((counts[digit] + 1) / denominator) if support_count > 0 else 0.0,
             "count": counts[digit],
         }
         for digit in DIGITS
@@ -577,12 +582,12 @@ def resolve_math_trend_config(options: dict | None = None) -> dict:
     }
 
 
-def get_valid_draws(entries: list[dict]) -> list[list[int]]:
+def get_valid_draws(entries: list[dict], position_count: int = POSITION_COUNT) -> list[list[int]]:
     draws = []
     for entry in entries:
         parsed = [parse_digit_value(value) for value in entry.get("numbers", [])]
         digits = [value for value in parsed if value is not None]
-        if len(digits) == POSITION_COUNT:
+        if len(digits) == position_count:
             draws.append(digits)
     return draws
 
@@ -625,8 +630,8 @@ def analyze_position(entries: list[dict], position: int, config: dict) -> dict:
 def analyze_history_prediction(entries: list[dict], options: dict | None = None) -> dict:
     config = resolve_prediction_config(options)
     sorted_entries = sort_chronological(entries)
-    valid_draws = get_valid_draws(sorted_entries)
     position_count = max(1, math.floor((options or {}).get("positionCount") or POSITION_COUNT))
+    valid_draws = get_valid_draws(sorted_entries, position_count)
     positions = [analyze_position(sorted_entries, position, config) for position in range(position_count)]
 
     return {
@@ -853,8 +858,9 @@ def analyze_math_trend_position(entries: list[dict], position: int, config: dict
 def analyze_math_trend_prediction(entries: list[dict], options: dict | None = None) -> dict:
     config = resolve_math_trend_config(options)
     sorted_entries = sort_chronological(entries)
+    position_count = max(1, math.floor((options or {}).get("positionCount") or POSITION_COUNT))
     positions = [
-        analyze_math_trend_position(sorted_entries, position, config) for position in range(POSITION_COUNT)
+        analyze_math_trend_position(sorted_entries, position, config) for position in range(position_count)
     ]
     sample_size = len(sorted_entries)
     return {

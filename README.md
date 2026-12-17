@@ -97,6 +97,7 @@ npm run crawl:history     # 抓全部彩种（体彩 + 福彩）最新一页
 | `npm run dev` | 并行启动 API 与 Next dev server |
 | `npm run build` / `npm run web:start` | 生产构建 / 本地跑生产产物 |
 | `npm run api:test` / `npm run crawl:test` | 服务端与爬虫单测（`node:test`） |
+| `npm run web:test` / `typecheck` | 前端纯函数单测（TS loader 直接跑）/ 全量 TypeScript 检查；CI 见 `.github/workflows/ci.yml` |
 | `npm run analysis:dev` / `analysis:test` | 本地起 Python 分析服务（:3012）/ 跑 Python 单测与对拍 |
 | `npm run analysis:fixtures` | 重新导出对拍夹具（推荐 / 开奖 / AI 提示词） |
 | `npm run db:migrate` / `db:status` / `db:verify` | 迁移、状态、结构与约束自检 |
@@ -158,9 +159,9 @@ npm run deploy:analysis  # 只发 Python 分析服务（首次需先 link 项目
 
 - 爬虫是**本机常驻进程**，机器关机就没有新数据；可用系统计划任务在 09:00 跑 `npm run crawl -- official` 兜底。
 - 阵容来自 ESPN 公开接口（未公开文档、无 SLA），联赛映射不全的场次会跳过；球员名是英文。
-- 只读接口无鉴权；登录接口有频次限制、AI 接口有 IP 限流，公网暴露前建议加网关。
+- 只读接口无需登录，入口有按 IP 的兜底限流（`READ_RATE_LIMIT_PER_MIN`，默认 240 次/分钟，`0` 关闭；单实例内存口径）；登录 / AI / 验证码有更严的限流，公网暴露前仍建议加网关。
 - 大乐透 / 双色球 / 快乐8 支持复式与胆拖，快乐8 支持选一~选十；浮动奖金金额、大乐透追加投注、排列3 和值 / 跨度等衍生投注暂未建模，单张仍受 1000 注上限约束。
-- 除首页外，页面数据仍是客户端拉取；`node:test` 201 个 + Python 48 个用例，但没有 ESLint / CI。
+- 除首页与 `/results` 外，页面数据仍是客户端拉取；`node:test` 244 个（API 152 + 爬虫 80 + 前端 12）+ Python 50 个用例，CI（`.github/workflows/ci.yml`）跑 typecheck / 单测 / build，但没有 ESLint。
 
 ## 声明
 

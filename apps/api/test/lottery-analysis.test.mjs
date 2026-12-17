@@ -22,6 +22,16 @@ const PL5 = {
   extra_count: 0,
 }
 
+const PL3 = {
+  game_no: '35',
+  game_key: 'pl3',
+  name: '排列3',
+  is_positional: true,
+  digit_count: 3,
+  main_count: 3,
+  extra_count: 0,
+}
+
 const QXC = {
   game_no: '04',
   game_key: 'qxc',
@@ -76,12 +86,12 @@ function lcg(seed) {
 }
 
 /** 生成「最新在前」的开奖行，和 compute.mjs 里 DRAWS_SQL 的排序一致 */
-function makeDraws(count, { positional = true, seed = 7 } = {}) {
+function makeDraws(count, { positional = true, seed = 7, digits = 5 } = {}) {
   const random = lcg(seed)
   return Array.from({ length: count }, (_, index) => {
     const seq = 26000 - index
     const numbers = positional
-      ? Array.from({ length: 5 }, () => Math.floor(random() * 10))
+      ? Array.from({ length: digits }, () => Math.floor(random() * 10))
       : [
           ...Array.from({ length: 5 }, () => 1 + Math.floor(random() * 35)),
           ...Array.from({ length: 2 }, () => 1 + Math.floor(random() * 12)),
@@ -269,6 +279,42 @@ test('computeAnalysis: 七星彩按 7 位算，第 7 位的两位数号码不会
   assert.equal(payload.positions.length, 7)
   assert.ok(payload.positions[6].historySample < 120, '末位应过滤掉两位数号码')
   assert.ok(payload.positions[0].historySample === 120, '前六位不应受影响')
+})
+
+test('computeAnalysis: 排列三按 3 位计算，统计数据不再为空', () => {
+  const draws = makeDraws(120, { digits: 3 }).map(toDraw)
+  const { payload } = computeAnalysis('prediction', PL3, draws, 'markov=2')
+
+  assert.equal(payload.positions.length, 3)
+  assert.ok(payload.statistics.hotCold.hotDigits.length > 0)
+  assert.ok(payload.statistics.hotCold.coldDigits.length > 0)
+  assert.ok(payload.statistics.sumSpan.recentAverageSum > 0)
+  assert.ok(payload.statistics.sumSpan.topSums.length > 0)
+  assert.ok(payload.statistics.paritySize.oddEvenPatterns.length > 0)
+})
+
+test('computeAnalysis: 排列三与七星彩的数学走势按实际位数输出', () => {
+  const pl3Draws = makeDraws(140, { digits: 3 }).map(toDraw)
+  const { payload: pl3 } = computeAnalysis('math_trend', PL3, pl3Draws, mathTrendConfigKey())
+  assert.equal(pl3.positions.length, 3)
+  assert.ok(pl3.positions.every((item) => item.historySample > 0))
+
+  const qxcDraws = makeDraws(140, { digits: 7 }).map(toDraw)
+  const { payload: qxc } = computeAnalysis('math_trend', QXC, qxcDraws, mathTrendConfigKey())
+  assert.equal(qxc.positions.length, 7)
+  assert.ok(qxc.positions.every((item) => item.historySample > 0))
+})
+
+test('computeAnalysis: 马尔可夫高阶支持不足时回退并做概率平滑', () => {
+  const draws = makeDraws(120, { digits: 5 }).map(toDraw)
+  const { payload } = computeAnalysis('prediction', PL5, draws, 'markov=5')
+
+  for (const position of payload.positions) {
+    const markov = position.markov
+    assert.ok(markov.effectiveOrder < 5, `position ${position.position} 有效阶数 ${markov.effectiveOrder}`)
+    assert.ok(markov.supportCount >= 10)
+    assert.ok(markov.candidates.every((item) => item.probability > 0 && item.probability < 1))
+  }
 })
 
 test('computeAnalysis: 数学走势按窗口截断，drawCount 反映真正吃进样本的期数', () => {
