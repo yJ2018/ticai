@@ -566,19 +566,9 @@ export function HistoryPage() {
 
               <div className="history-insight__numbers">
                 <span className="history-insight__numbers-label">组合参考</span>
-                <div className="history-insight__numbers-list">
-                  {prediction.combinations.length > 0 ? (
-                    prediction.combinations.map((item) => (
-                      <span key={item.value} className="history-insight__number-pill">
-                        {item.value}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="history-insight__number-empty">样本不足，暂不生成组合参考</span>
-                  )}
-                </div>
                 <LotteryAutoBetButton
-                  key={activeGame}
+                  // 组合签名（彩种 + 号码串）变化时重挂组件，复选与已加注状态一起清零
+                  key={`${activeGame}:${prediction.combinations.map((item) => item.value).join('|')}`}
                   game={activeGame as LotteryGameKey}
                   combinations={prediction.combinations}
                 />

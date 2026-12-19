@@ -730,7 +730,125 @@
   text-align: right;
 }
 
-/* 组合参考行右侧的「一键加注」：点一次把当前展示的各组单式一起存单 */
+/* 组合参考：号码前可复选，号码后可直接加注；右侧按勾选批量加注 */
+.history-combination-bets {
+  flex: 1 1 24rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+}
+
+.history-combination-bet {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 1.95rem;
+  border: 1px solid #c7d2fe;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+
+  &.is-checked {
+    border-color: #818cf8;
+    background: #e0e7ff;
+  }
+
+  &.is-saved {
+    border-color: #a7f3d0;
+    background: #ecfdf5;
+    color: #047857;
+  }
+}
+
+.history-combination-bet__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0 0.18rem 0 0.62rem;
+  cursor: pointer;
+
+  .is-saved & {
+    cursor: default;
+  }
+}
+
+.history-combination-bet__check {
+  flex: none;
+  width: 0.86rem;
+  height: 0.86rem;
+  margin: 0;
+  accent-color: #4f46e5;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.history-combination-bet__value {
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.history-combination-bet__add {
+  border: 0;
+  border-left: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 0;
+  padding: 0 0.58rem;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: #dbeafe;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .is-saved & {
+    border-left-color: rgba(16, 185, 129, 0.35);
+    color: #047857;
+    opacity: 1;
+  }
+}
+
+.history-combination-bet__all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  color: #475569;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  input {
+    width: 0.86rem;
+    height: 0.86rem;
+    margin: 0;
+    accent-color: #4f46e5;
+    cursor: pointer;
+  }
+
+  input:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
+
+/* 组合参考行右侧的「加注所选」：把勾选且未加注的各组单式一起存单 */
 .history-insight__numbers .history-auto-bet {
   display: flex;
   flex-wrap: wrap;
@@ -792,6 +910,10 @@
 }
 
 @media (max-width: 47.99rem) {
+  .history-combination-bets {
+    flex-basis: 100%;
+  }
+
   .history-insight__numbers .history-auto-bet {
     margin-left: 0;
   }
