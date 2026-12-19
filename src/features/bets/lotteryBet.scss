@@ -849,7 +849,8 @@
 }
 
 /* 组合参考行右侧的「加注所选」：把勾选且未加注的各组单式一起存单 */
-.history-insight__numbers .history-auto-bet {
+.history-insight__numbers .history-auto-bet,
+.history-play-bets .history-auto-bet {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -909,13 +910,99 @@
   line-height: 1.45;
 }
 
+/* 排列三按玩法推荐：直选复式 / 组选3 / 组选6 */
+.history-play-bets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 0.7rem;
+}
+
+.history-play-bets__header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+
+  .history-insight__numbers-label {
+    margin-top: 0;
+  }
+}
+
+.history-play-bets__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.history-play-bets__tab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22rem;
+  border: 1px solid #dbe3ef;
+  border-radius: 999px;
+  padding: 0.24rem 0.65rem;
+  background: #fff;
+  color: #475569;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+
+  small {
+    color: #94a3b8;
+    font-size: 0.66rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &:hover:not(:disabled) {
+    border-color: #a5b4fc;
+    color: #3730a3;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  &.is-active {
+    border-color: #818cf8;
+    background: #e0e7ff;
+    color: #3730a3;
+
+    small {
+      color: #4f46e5;
+    }
+  }
+}
+
+.history-play-bets__hint {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.history-play-bets__panel[hidden] {
+  display: none;
+}
+
 @media (max-width: 47.99rem) {
   .history-combination-bets {
     flex-basis: 100%;
   }
 
-  .history-insight__numbers .history-auto-bet {
+  .history-insight__numbers .history-auto-bet,
+  .history-play-bets .history-auto-bet {
     margin-left: 0;
+  }
+
+  .history-play-bets__hint {
+    display: none;
   }
 
   .lottery-group__ticket {

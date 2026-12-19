@@ -17,6 +17,7 @@ import { useAnalysisSnapshot } from '../features/analysis/useAnalysisSnapshot'
 import { useRecommendationHits } from '../features/analysis/useRecommendationHits'
 import { LotteryAutoBetButton } from '../features/bets/LotteryAutoBetButton'
 import { LotteryBetPanel } from '../features/bets/LotteryBetPanel'
+import { LotteryPlayRecommendations } from '../features/bets/LotteryPlayRecommendations'
 import { LotteryQuickBetButton } from '../features/bets/LotteryQuickBetButton'
 import { historyService, type LotteryHistoryEntry, type LotteryHistoryGameType } from '../service/historyService'
 import { type LotteryGameKey } from '../api/betApi'
@@ -565,7 +566,9 @@ export function HistoryPage() {
               </div>
 
               <div className="history-insight__numbers">
-                <span className="history-insight__numbers-label">组合参考</span>
+                <span className="history-insight__numbers-label">
+                  {activeGame === 'pl3' ? '直选单式 · 组合参考' : '组合参考'}
+                </span>
                 <LotteryAutoBetButton
                   // 组合签名（彩种 + 号码串）变化时重挂组件，复选与已加注状态一起清零
                   key={`${activeGame}:${prediction.combinations.map((item) => item.value).join('|')}`}
@@ -573,6 +576,10 @@ export function HistoryPage() {
                   combinations={prediction.combinations}
                 />
               </div>
+
+              {activeGame === 'pl3' && (
+                <LotteryPlayRecommendations analysis={prediction} />
+              )}
             </section>
             )}
 
